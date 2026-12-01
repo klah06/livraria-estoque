@@ -955,23 +955,24 @@ function App() {
         </p>
       </div>
 
-      {pagina === "funcionarios" && ehAdministrador ? (
-        <button
-          type="button"
-          className="botao-principal"
-          onClick={abrirCadastroFuncionario}
-        >
-          <Plus size={18} /> Adicionar funcionário
-        </button>
-      ) : pagina !== "funcionarios" ? (
-        <button
-          type="button"
-          className="botao-principal"
-          onClick={abrirCadastro}
-        >
-          <Plus size={18} /> Novo livro
-        </button>
-      ) : null}
+    {pagina === "funcionarios" && ehAdministrador ? (
+      <button
+        type="button"
+        className="botao-principal"
+        onClick={abrirCadastroFuncionario}
+      >
+        <Plus size={18} /> Cadastrar funcionário
+      </button>
+    ) : pagina !== "funcionarios" ? (
+      <button
+        type="button"
+        className="botao-principal"
+        onClick={abrirCadastro}
+      >
+        <Plus size={18} /> Novo livro
+      </button>
+    ) : null}
+
     </div>
           
 
