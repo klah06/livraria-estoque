@@ -77,7 +77,7 @@ interface FormularioFuncionario {
 type Pagina = "dashboard" | "livros" | "estoque" | "funcionarios";
 type TipoModal = "cadastro" | "edicao" | "estoque";
 
-const API = "http://localhost:3000";
+const API = "https://livraria-estoque.onrender.com";
 
 const formularioInicial: FormularioLivro = {
   title: "",
