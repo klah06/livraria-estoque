@@ -88,3 +88,36 @@ export const atualizarEstoque = async (req: Request, res: Response) => {
         });
     }
 };
+
+
+export const listarMovimentacoes = async (req: Request, res: Response) => {
+    try {
+        const livros = await Livro.find()
+            .select("title author sku estoque historicoEstoque")
+            .lean();
+
+        const movimentacoes = livros.flatMap((livro) =>
+            (livro.historicoEstoque || []).map((movimentacao) => ({
+                ...movimentacao,
+                livroId: livro._id,
+                tituloLivro: livro.title,
+                autorLivro: livro.author,
+                sku: livro.sku
+            }))
+        );
+
+        movimentacoes.sort(
+            (a, b) =>
+                new Date(b.data).getTime() - new Date(a.data).getTime()
+        );
+
+        return res.status(200).json(movimentacoes);
+
+    } catch (erro) {
+        console.error("Erro ao listar movimentações:", erro);
+
+        return res.status(500).json({
+            mensagem: "Erro ao consultar movimentações."
+        });
+    }
+};

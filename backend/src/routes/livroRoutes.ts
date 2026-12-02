@@ -8,14 +8,12 @@ import {
     excluirLivro
 } from "../controllers/livroController";
 
-import { atualizarEstoque } from "../controllers/estoqueController";
+import { atualizarEstoque, listarMovimentacoes } from "../controllers/estoqueController";
 
-import {
-    autenticar,
-    exigirAdministrador
-} from "../authMiddleware";
+import { autenticar, exigirAdministrador } from "../authMiddleware";
 
 const router = Router();
+router.get("/movimentacoes", listarMovimentacoes);
 
 // Todas as rotas exigem autenticação
 router.use(autenticar);

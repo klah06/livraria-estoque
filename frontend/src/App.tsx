@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   BookOpen,
@@ -16,7 +15,8 @@ import {
   Save,
   LogOut,
   Eye,
-  EyeOff
+  EyeOff,
+  History
 } from "lucide-react";
 import "./App.css";
 
@@ -74,7 +74,26 @@ interface FormularioFuncionario {
   ativo: boolean;
 }
 
-type Pagina = "dashboard" | "livros" | "estoque" | "funcionarios";
+interface Movimentacao {
+  usuarioId: string;
+  nomeUsuario: string;
+  tipo: "entrada" | "saida" | "ajuste";
+  quantidadeAnterior: number;
+  quantidadeNova: number;
+  data: string;
+  livroId: string;
+  tituloLivro: string;
+  autorLivro: string;
+  sku: string;
+}
+
+type Pagina =
+  | "dashboard"
+  | "livros"
+  | "estoque"
+  | "funcionarios"
+  | "movimentacoes";
+
 type TipoModal = "cadastro" | "edicao" | "estoque";
 
 const API = "https://livraria-estoque.onrender.com";
@@ -126,6 +145,8 @@ function App() {
   const [livros, setLivros] = useState<Livro[]>([]);
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
   const [carregandoFuncionarios, setCarregandoFuncionarios] = useState(false);
+  const [movimentacoes, setMovimentacoes] = useState<Movimentacao[]>([]);
+  const [carregandoMovimentacoes, setCarregandoMovimentacoes] = useState(false);
   const [busca, setBusca] = useState("");
   const [carregando, setCarregando] = useState(
     () => Boolean(sessionStorage.getItem("token"))
@@ -163,6 +184,7 @@ function App() {
     setUsuario(null);
     setLivros([]);
     setFuncionarios([]);
+    setMovimentacoes([]);
     setSenha("");
     setIdentificador("");
     setErro("");
@@ -267,6 +289,55 @@ function App() {
     }
   }, [token, ehAdministrador, carregarFuncionarios]);
 
+  // Carrega o histórico de movimentações do estoque
+  const carregarMovimentacoes = useCallback(async () => {
+    if (!token) {
+      setMovimentacoes([]);
+      return;
+    }
+
+    setCarregandoMovimentacoes(true);
+
+    try {
+      const resposta = await fetch(`${API}/livros/movimentacoes`, {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      });
+
+      if (resposta.status === 401) {
+        sair();
+        setErro("Sua sessão expirou. Faça login novamente.");
+        return;
+      }
+
+      if (!resposta.ok) {
+        const dados = await resposta.json().catch(() => null);
+        throw new Error(
+          dados?.mensagem || "Não foi possível carregar as movimentações."
+        );
+      }
+
+      const dados: Movimentacao[] = await resposta.json();
+      setMovimentacoes(dados);
+    } catch (error) {
+      console.error("Erro ao carregar movimentações:", error);
+      setErro(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível carregar as movimentações."
+      );
+    } finally {
+      setCarregandoMovimentacoes(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (token && usuario && pagina === "movimentacoes") {
+      carregarMovimentacoes();
+    }
+  }, [token, usuario, pagina, carregarMovimentacoes]);
+
   // Login
   const realizarLogin = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
@@ -365,6 +436,18 @@ function App() {
     return (
       funcionario.nome.toLowerCase().includes(termo) ||
       funcionario.identificador.toLowerCase().includes(termo)
+    );
+  });
+
+  // Filtra movimentações
+  const movimentacoesFiltradas = movimentacoes.filter((movimentacao) => {
+    const termo = busca.toLowerCase();
+
+    return (
+      movimentacao.tituloLivro.toLowerCase().includes(termo) ||
+      movimentacao.autorLivro.toLowerCase().includes(termo) ||
+      movimentacao.sku.toLowerCase().includes(termo) ||
+      movimentacao.nomeUsuario.toLowerCase().includes(termo)
     );
   });
 
@@ -558,7 +641,7 @@ function App() {
     }
   };
 
-  // Abrir cadastro de funcionário
+    // Abrir cadastro de funcionário
   const abrirCadastroFuncionario = () => {
     if (!ehAdministrador) return;
 
@@ -745,8 +828,10 @@ function App() {
     dashboard: "Painel",
     livros: "Livros",
     estoque: "Estoque",
-    funcionarios: "Funcionários"
-};
+    funcionarios: "Funcionários",
+    movimentacoes: "Movimentações"
+  };
+
   // Tela de login
   if (!token || !usuario) {
     return (
@@ -885,6 +970,20 @@ function App() {
               <span>Funcionários</span>
             </a>
           )}
+
+          <a
+            href="#movimentacoes"
+            className={pagina === "movimentacoes" ? "ativo" : ""}
+            onClick={(e) => {
+              e.preventDefault();
+              setPagina("movimentacoes");
+              setBusca("");
+              setErro("");
+            }}
+          >
+            <History size={19} />
+            <span>Movimentações</span>
+          </a>
         </nav>
 
         <div className="sidebar-footer">
@@ -933,48 +1032,52 @@ function App() {
         {/* Conteúdo principal da página */}
         <section className="pagina">
           <div className="titulo-pagina">
-  <div>
-    <span className="subtitulo">
-      {pagina === "dashboard"
-        ? "VISÃO GERAL"
-        : pagina === "funcionarios"
-          ? "EQUIPE"
-          : "GERENCIAMENTO"}
-    </span>
+            <div>
+              <span className="subtitulo">
+                {pagina === "dashboard"
+                  ? "VISÃO GERAL"
+                  : pagina === "funcionarios"
+                    ? "EQUIPE"
+                    : pagina === "movimentacoes"
+                      ? "HISTÓRICO DO ESTOQUE"
+                      : "GERENCIAMENTO"}
+              </span>
 
-    <h1>{tituloPagina[pagina]}</h1>
+              <h1>{tituloPagina[pagina]}</h1>
 
-        <p>
-          {pagina === "dashboard"
-            ? "Acompanhe o desempenho da sua livraria."
-            : pagina === "livros"
-              ? "Consulte, cadastre e gerencie seus livros."
-              : pagina === "funcionarios"
-                ? "Consulte, cadastre e edite os funcionários da livraria."
-                : "Acompanhe os livros que precisam de reposição."}
-        </p>
-      </div>
+              <p>
+                {pagina === "dashboard"
+                  ? "Acompanhe o desempenho da sua livraria."
+                  : pagina === "livros"
+                    ? "Consulte, cadastre e gerencie seus livros."
+                    : pagina === "funcionarios"
+                      ? "Consulte, cadastre e edite os funcionários da livraria."
+                      : pagina === "movimentacoes"
+                        ? "Consulte as entradas, saídas e ajustes realizados no estoque."
+                        : "Acompanhe os livros que precisam de reposição."}
+              </p>
+            </div>
 
-    {pagina === "funcionarios" && ehAdministrador ? (
-      <button
-        type="button"
-        className="botao-principal"
-        onClick={abrirCadastroFuncionario}
-      >
-        <Plus size={18} /> Cadastrar funcionário
-      </button>
-    ) : pagina !== "funcionarios" ? (
-      <button
-        type="button"
-        className="botao-principal"
-        onClick={abrirCadastro}
-      >
-        <Plus size={18} /> Novo livro
-      </button>
-    ) : null}
-
-    </div>
-          
+            {pagina === "funcionarios" && ehAdministrador ? (
+              <button
+                type="button"
+                className="botao-principal"
+                onClick={abrirCadastroFuncionario}
+              >
+                <Plus size={18} /> Cadastrar funcionário
+              </button>
+            ) : pagina === "dashboard" ||
+              pagina === "livros" ||
+              pagina === "estoque" ? (
+              <button
+                type="button"
+                className="botao-principal"
+                onClick={abrirCadastro}
+              >
+                <Plus size={18} /> Novo livro
+              </button>
+            ) : null}
+          </div>
 
           {erro && <p className="mensagem-erro">{erro}</p>}
 
@@ -995,7 +1098,8 @@ function App() {
                 <div className="card-icone verde">
                   <Package />
                 </div>
-                <span className="card-label">Unidades em estoque</span>
+
+                                <span className="card-label">Unidades em estoque</span>
                 <h2 className="card-valor">
                   {carregando ? "..." : totalUnidades}
                 </h2>
@@ -1114,8 +1218,92 @@ function App() {
             </div>
           )}
 
-          {/* Área de livros: não aparece na aba Funcionários */}
-          {pagina !== "funcionarios" && (
+          {/* Histórico de movimentações do estoque */}
+          {pagina === "movimentacoes" && (
+            <div className="secao-livros">
+              <div className="secao-header">
+                <div>
+                  <h2>Histórico de movimentações</h2>
+                  <p>Veja quem alterou o estoque e quais foram as quantidades.</p>
+                </div>
+
+                <strong>{movimentacoesFiltradas.length} registro(s)</strong>
+              </div>
+
+              <div className="busca">
+                <Search size={18} />
+                <input
+                  type="text"
+                  placeholder="Buscar por livro, SKU ou funcionário..."
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                />
+              </div>
+
+              {carregandoMovimentacoes ? (
+                <div className="estado-vazio">
+                  <p>Carregando movimentações...</p>
+                </div>
+              ) : movimentacoesFiltradas.length > 0 ? (
+                <div className="lista-livros">
+                  {movimentacoesFiltradas.map((movimentacao, indice) => (
+                    <div
+                      className="item-livro"
+                      key={`${movimentacao.livroId}-${movimentacao.data}-${indice}`}
+                    >
+                      <div className="livro-info">
+                        <strong>{movimentacao.tituloLivro}</strong>
+                        <span>
+                          {movimentacao.autorLivro} · SKU: {movimentacao.sku}
+                        </span>
+                        <span>Responsável: {movimentacao.nomeUsuario}</span>
+                      </div>
+
+                      <span className="livro-genero">
+                        {movimentacao.tipo === "entrada"
+                          ? "Entrada"
+                          : movimentacao.tipo === "saida"
+                            ? "Saída"
+                            : "Ajuste"}
+                      </span>
+
+                      <span className="livro-estoque">
+                        {movimentacao.quantidadeAnterior} → {movimentacao.quantidadeNova} un.
+                      </span>
+
+                      <span className="livro-preco">
+                        {new Intl.DateTimeFormat("pt-BR", {
+                          dateStyle: "short",
+                          timeStyle: "short"
+                        }).format(new Date(movimentacao.data))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="estado-vazio">
+                  <div className="livro-ilustracao">
+                    <History size={35} />
+                  </div>
+
+                  <h3>
+                    {busca
+                      ? "Nenhuma movimentação encontrada"
+                      : "Nenhuma movimentação registrada"}
+                  </h3>
+
+                  <p>
+                    {busca
+                      ? "Tente buscar por outro livro, SKU ou funcionário."
+                      : "As alterações de estoque aparecerão aqui."}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Área de livros: aparece somente nas páginas de livros */}
+          {pagina !== "funcionarios" && pagina !== "movimentacoes" && (
             <div className="secao-livros">
               <div className="secao-header">
                 <div>
