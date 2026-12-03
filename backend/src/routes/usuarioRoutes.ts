@@ -11,7 +11,7 @@ import {
 
 import {
     autenticar,
-    exigirAdministrador
+    exigirGerenteOuAdministrador
 } from "../authMiddleware";
 
 const router = Router();
@@ -33,32 +33,42 @@ const protegerCriacaoInicial = (
     next();
 };
 
+// Criação do primeiro administrador
 router.post(
     "/primeiro-administrador",
     protegerCriacaoInicial,
     criarPrimeiroAdministrador
 );
 
-router.post("/funcionario", cadastrarFuncionario);
+// Cadastro de colaboradores
+router.post(
+    "/funcionario",
+    autenticar,
+    exigirGerenteOuAdministrador,
+    cadastrarFuncionario
+);
 
+// Listagem de colaboradores
 router.get(
     "/funcionarios",
     autenticar,
-    exigirAdministrador,
+    exigirGerenteOuAdministrador,
     listarFuncionarios
 );
 
+// Edição de colaboradores
 router.put(
     "/funcionarios/:id",
     autenticar,
-    exigirAdministrador,
+    exigirGerenteOuAdministrador,
     editarFuncionario
 );
 
+// Cadastro de gerentes e colaboradores
 router.post(
     "/",
     autenticar,
-    exigirAdministrador,
+    exigirGerenteOuAdministrador,
     cadastrarUsuario
 );
 

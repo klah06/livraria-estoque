@@ -1,11 +1,17 @@
 
 import mongoose, { Schema, Document } from "mongoose";
 
+export type CargoUsuario =
+    | "administrador"
+    | "gerente"
+    | "colaborador"
+    | "funcionario";
+    
 export interface IUsuario extends Document {
     nome: string;
     identificador: string;
     senhaHash: string;
-    cargo: "administrador" | "funcionario";
+    cargo: CargoUsuario;
     ativo: boolean;
 }
 
@@ -32,8 +38,8 @@ const UsuarioSchema = new Schema<IUsuario>(
 
         cargo: {
             type: String,
-            enum: ["administrador", "funcionario"],
-            default: "funcionario",
+            enum: ["administrador", "gerente", "colaborador"],
+            default: "colaborador",
             required: true
         },
 

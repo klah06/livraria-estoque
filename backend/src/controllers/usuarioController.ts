@@ -1,12 +1,30 @@
 
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
-import Usuario from "../models/usuario";
+import Usuario, { IUsuario } from "../models/usuario";
 
-// Cadastro realizado pelo administrador
+// Cargos aceitos pelo sistema
+type Cargo = "administrador" | "gerente" | "colaborador";
+
+// Normaliza o identificador
+const normalizarIdentificador = (identificador: string) =>
+    identificador.trim().toLowerCase();
+
+// Verifica se pode gerenciar colaboradores
+const podeGerenciarColaboradores = (cargo?: string) =>
+    cargo === "administrador" || cargo === "gerente";
+
+// Cadastro de gerentes e colaboradores
 export const cadastrarUsuario = async (req: Request, res: Response) => {
     try {
-        const { nome, identificador, senha, cargo } = req.body;
+        const { nome, identificador, senha, cargo } = req.body ?? {};
+        const cargoSolicitante = req.usuario?.cargo;
+
+        if (!podeGerenciarColaboradores(cargoSolicitante)) {
+            return res.status(403).json({
+                mensagem: "Você não tem permissão para cadastrar usuários."
+            });
+        }
 
         if (!nome || !identificador || !senha || !cargo) {
             return res.status(400).json({
@@ -14,9 +32,15 @@ export const cadastrarUsuario = async (req: Request, res: Response) => {
             });
         }
 
-        if (!["administrador", "funcionario"].includes(cargo)) {
+        if (!["gerente", "colaborador"].includes(cargo)) {
             return res.status(400).json({
                 mensagem: "Cargo inválido."
+            });
+        }
+
+        if (cargoSolicitante === "gerente" && cargo !== "colaborador") {
+            return res.status(403).json({
+                mensagem: "Gerentes só podem cadastrar colaboradores."
             });
         }
 
@@ -26,7 +50,15 @@ export const cadastrarUsuario = async (req: Request, res: Response) => {
             });
         }
 
-        const identificadorNormalizado = String(identificador).trim().toLowerCase();
+        const identificadorNormalizado = normalizarIdentificador(
+            String(identificador)
+        );
+
+        if (!identificadorNormalizado) {
+            return res.status(400).json({
+                mensagem: "Informe um identificador válido."
+            });
+        }
 
         const usuarioExistente = await Usuario.findOne({
             identificador: identificadorNormalizado
@@ -44,7 +76,8 @@ export const cadastrarUsuario = async (req: Request, res: Response) => {
             nome: String(nome).trim(),
             identificador: identificadorNormalizado,
             senhaHash,
-            cargo
+            cargo: cargo as Cargo,
+            ativo: true
         });
 
         return res.status(201).json({
@@ -53,7 +86,8 @@ export const cadastrarUsuario = async (req: Request, res: Response) => {
                 id: novoUsuario._id.toString(),
                 nome: novoUsuario.nome,
                 identificador: novoUsuario.identificador,
-                cargo: novoUsuario.cargo
+                cargo: novoUsuario.cargo,
+                ativo: novoUsuario.ativo
             }
         });
 
@@ -66,103 +100,17 @@ export const cadastrarUsuario = async (req: Request, res: Response) => {
     }
 };
 
-// Cadastro de funcionário autorizado pela senha do administrador
+// Cadastro de colaborador pela rota antiga /funcionario
 export const cadastrarFuncionario = async (req: Request, res: Response) => {
     try {
-        const { nome, identificador, senha, senhaAdministrador } = req.body;
+        const { nome, identificador, senha } = req.body ?? {};
+        const cargoSolicitante = req.usuario?.cargo;
 
-        if (!nome || !identificador || !senha || !senhaAdministrador) {
-            return res.status(400).json({
-                mensagem: "Preencha todos os campos."
-            });
-        }
-
-        if (String(senha).length < 8) {
-            return res.status(400).json({
-                mensagem: "A senha deve ter pelo menos 8 caracteres."
-            });
-        }
-
-        const identificadorNormalizado = String(identificador).trim().toLowerCase();
-
-        const usuarioExistente = await Usuario.findOne({
-            identificador: identificadorNormalizado
-        });
-
-        if (usuarioExistente) {
-            return res.status(409).json({
-                mensagem: "Esse identificador já está cadastrado."
-            });
-        }
-
-        const administradores = await Usuario.find({
-            cargo: "administrador",
-            ativo: true
-        });
-
-        let autorizado = false;
-
-        for (const administrador of administradores) {
-            const senhaCorreta = await bcrypt.compare(
-                String(senhaAdministrador),
-                administrador.senhaHash
-            );
-
-            if (senhaCorreta) {
-                autorizado = true;
-                break;
-            }
-        }
-
-        if (!autorizado) {
+        if (!podeGerenciarColaboradores(cargoSolicitante)) {
             return res.status(403).json({
-                mensagem: "Senha do administrador incorreta. Cadastro não autorizado."
+                mensagem: "Acesso permitido apenas para gerentes e administradores."
             });
         }
-
-        const senhaHash = await bcrypt.hash(String(senha), 12);
-
-        const novoFuncionario = await Usuario.create({
-            nome: String(nome).trim(),
-            identificador: identificadorNormalizado,
-            senhaHash,
-            cargo: "funcionario",
-            ativo: true
-        });
-
-        return res.status(201).json({
-            mensagem: "Conta de funcionário criada com sucesso!",
-            usuario: {
-                id: novoFuncionario._id.toString(),
-                nome: novoFuncionario.nome,
-                identificador: novoFuncionario.identificador,
-                cargo: novoFuncionario.cargo
-            }
-        });
-
-    } catch (erro) {
-        console.error("Erro ao cadastrar funcionário:", erro);
-
-        return res.status(500).json({
-            mensagem: "Erro ao cadastrar funcionário."
-        });
-    }
-};
-
-// Criação do primeiro administrador
-export const criarPrimeiroAdministrador = async (req: Request, res: Response) => {
-    try {
-        const administradorExistente = await Usuario.findOne({
-            cargo: "administrador"
-        });
-
-        if (administradorExistente) {
-            return res.status(403).json({
-                mensagem: "Já existe um administrador cadastrado."
-            });
-        }
-
-        const { nome, identificador, senha } = req.body;
 
         if (!nome || !identificador || !senha) {
             return res.status(400).json({
@@ -176,7 +124,89 @@ export const criarPrimeiroAdministrador = async (req: Request, res: Response) =>
             });
         }
 
-        const identificadorNormalizado = String(identificador).trim().toLowerCase();
+        const identificadorNormalizado = normalizarIdentificador(
+            String(identificador)
+        );
+
+        if (!identificadorNormalizado) {
+            return res.status(400).json({
+                mensagem: "Informe um identificador válido."
+            });
+        }
+
+        const usuarioExistente = await Usuario.findOne({
+            identificador: identificadorNormalizado
+        });
+
+        if (usuarioExistente) {
+            return res.status(409).json({
+                mensagem: "Esse identificador já está cadastrado."
+            });
+        }
+
+        const senhaHash = await bcrypt.hash(String(senha), 12);
+
+        const novoColaborador = await Usuario.create({
+            nome: String(nome).trim(),
+            identificador: identificadorNormalizado,
+            senhaHash,
+            cargo: "colaborador",
+            ativo: true
+        });
+
+        return res.status(201).json({
+            mensagem: "Conta de colaborador criada com sucesso!",
+            usuario: {
+                id: novoColaborador._id.toString(),
+                nome: novoColaborador.nome,
+                identificador: novoColaborador.identificador,
+                cargo: novoColaborador.cargo,
+                ativo: novoColaborador.ativo
+            }
+        });
+
+    } catch (erro) {
+        console.error("Erro ao cadastrar colaborador:", erro);
+
+        return res.status(500).json({
+            mensagem: "Erro ao cadastrar colaborador."
+        });
+    }
+};
+
+// Criação do primeiro administrador
+export const criarPrimeiroAdministrador = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        const administradorExistente = await Usuario.findOne({
+            cargo: "administrador"
+        });
+
+        if (administradorExistente) {
+            return res.status(403).json({
+                mensagem: "Já existe um administrador cadastrado."
+            });
+        }
+
+        const { nome, identificador, senha } = req.body ?? {};
+
+        if (!nome || !identificador || !senha) {
+            return res.status(400).json({
+                mensagem: "Preencha todos os campos."
+            });
+        }
+
+        if (String(senha).length < 8) {
+            return res.status(400).json({
+                mensagem: "A senha deve ter pelo menos 8 caracteres."
+            });
+        }
+
+        const identificadorNormalizado = normalizarIdentificador(
+            String(identificador)
+        );
 
         const usuarioExistente = await Usuario.findOne({
             identificador: identificadorNormalizado
@@ -217,45 +247,83 @@ export const criarPrimeiroAdministrador = async (req: Request, res: Response) =>
     }
 };
 
-// Lista os funcionários cadastrados (somente administrador)
+// Lista usuários conforme a permissão do solicitante
 export const listarFuncionarios = async (req: Request, res: Response) => {
     try {
-        const funcionarios = await Usuario.find({
-            cargo: "funcionario"
-        }).select("-senhaHash");
+        const cargoSolicitante = req.usuario?.cargo;
+
+        if (!podeGerenciarColaboradores(cargoSolicitante)) {
+            return res.status(403).json({
+                mensagem: "Você não tem permissão para listar usuários."
+            });
+        }
+
+        const usuarios = await Usuario.find()
+            .select("-senhaHash")
+            .exec() as unknown as IUsuario[];
+
+        const funcionariosFiltrados = usuarios.filter((usuario) => {
+            if (cargoSolicitante === "administrador") {
+                return ["gerente", "colaborador", "funcionario"].includes(
+                    usuario.cargo
+                );
+            }
+
+            return ["colaborador", "funcionario"].includes(usuario.cargo);
+        });
 
         return res.status(200).json({
-            funcionarios: funcionarios.map((funcionario) => ({
-                id: funcionario._id.toString(),
-                nome: funcionario.nome,
-                identificador: funcionario.identificador,
-                cargo: funcionario.cargo,
-                ativo: funcionario.ativo
+            funcionarios: funcionariosFiltrados.map((usuario) => ({
+                id: usuario._id.toString(),
+                nome: usuario.nome,
+                identificador: usuario.identificador,
+                cargo: usuario.cargo === "funcionario"
+                    ? "colaborador"
+                    : usuario.cargo,
+                ativo: usuario.ativo
             }))
         });
 
     } catch (erro) {
-        console.error("Erro ao listar funcionários:", erro);
+        console.error("Erro ao listar usuários:", erro);
 
         return res.status(500).json({
-            mensagem: "Erro ao carregar funcionários."
+            mensagem: "Erro ao carregar usuários."
         });
     }
 };
 
-// Edita os dados de um funcionário (somente administrador)
-
-// Edita os dados de um funcionário (somente administrador)
+// Edita gerentes e colaboradores respeitando a hierarquia
 export const editarFuncionario = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        const { nome, identificador, senha, ativo } = req.body;
+        const { nome, identificador, senha, ativo, cargo } = req.body ?? {};
+        const cargoSolicitante = req.usuario?.cargo;
 
-        const funcionario = await Usuario.findById(id);
+        if (!podeGerenciarColaboradores(cargoSolicitante)) {
+            return res.status(403).json({
+                mensagem: "Você não tem permissão para editar usuários."
+            });
+        }
 
-        if (!funcionario || funcionario.cargo !== "funcionario") {
+        const usuario = await Usuario.findById(id);
+
+        if (
+            !usuario ||
+            !["gerente", "colaborador", "funcionario"].includes(usuario.cargo)
+        ) {
             return res.status(404).json({
-                mensagem: "Funcionário não encontrado."
+                mensagem: "Usuário não encontrado."
+            });
+        }
+
+        // Gerentes só podem editar colaboradores
+        if (
+            cargoSolicitante === "gerente" &&
+            !["colaborador", "funcionario"].includes(usuario.cargo)
+        ) {
+            return res.status(403).json({
+                mensagem: "Gerentes só podem editar colaboradores."
             });
         }
 
@@ -266,13 +334,13 @@ export const editarFuncionario = async (req: Request, res: Response) => {
                 });
             }
 
-            funcionario.nome = String(nome).trim();
+            usuario.nome = String(nome).trim();
         }
 
         if (identificador !== undefined) {
-            const identificadorNormalizado = String(identificador)
-                .trim()
-                .toLowerCase();
+            const identificadorNormalizado = normalizarIdentificador(
+                String(identificador)
+            );
 
             if (!identificadorNormalizado) {
                 return res.status(400).json({
@@ -282,7 +350,7 @@ export const editarFuncionario = async (req: Request, res: Response) => {
 
             const identificadorExistente = await Usuario.findOne({
                 identificador: identificadorNormalizado,
-                _id: { $ne: funcionario._id }
+                _id: { $ne: usuario._id }
             });
 
             if (identificadorExistente) {
@@ -291,7 +359,7 @@ export const editarFuncionario = async (req: Request, res: Response) => {
                 });
             }
 
-            funcionario.identificador = identificadorNormalizado;
+            usuario.identificador = identificadorNormalizado;
         }
 
         if (senha !== undefined && String(senha).trim() !== "") {
@@ -301,31 +369,55 @@ export const editarFuncionario = async (req: Request, res: Response) => {
                 });
             }
 
-            funcionario.senhaHash = await bcrypt.hash(String(senha), 12);
+            usuario.senhaHash = await bcrypt.hash(String(senha), 12);
         }
 
         if (ativo !== undefined) {
-            funcionario.ativo = Boolean(ativo);
+            if (typeof ativo !== "boolean") {
+                return res.status(400).json({
+                    mensagem: "O campo ativo deve ser verdadeiro ou falso."
+                });
+            }
+
+            usuario.ativo = ativo;
         }
 
-        await funcionario.save();
+        if (cargo !== undefined) {
+            if (!["gerente", "colaborador"].includes(cargo)) {
+                return res.status(400).json({
+                    mensagem: "Cargo inválido."
+                });
+            }
+
+            if (cargoSolicitante === "gerente" && cargo !== "colaborador") {
+                return res.status(403).json({
+                    mensagem: "Gerentes só podem manter usuários como colaboradores."
+                });
+            }
+
+            usuario.cargo = cargo as Cargo;
+        } else if (usuario.cargo === "funcionario") {
+            usuario.cargo = "colaborador";
+        }
+
+        await usuario.save();
 
         return res.status(200).json({
-            mensagem: "Funcionário atualizado com sucesso!",
+            mensagem: "Usuário atualizado com sucesso!",
             funcionario: {
-                id: funcionario._id.toString(),
-                nome: funcionario.nome,
-                identificador: funcionario.identificador,
-                cargo: funcionario.cargo,
-                ativo: funcionario.ativo
+                id: usuario._id.toString(),
+                nome: usuario.nome,
+                identificador: usuario.identificador,
+                cargo: usuario.cargo,
+                ativo: usuario.ativo
             }
         });
 
     } catch (erro) {
-        console.error("Erro ao editar funcionário:", erro);
+        console.error("Erro ao editar usuário:", erro);
 
         return res.status(500).json({
-            mensagem: "Erro ao atualizar funcionário."
+            mensagem: "Erro ao atualizar usuário."
         });
     }
 };

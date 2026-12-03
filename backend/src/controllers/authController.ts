@@ -9,26 +9,22 @@ export const realizarLogin = async (req: Request, res: Response) => {
         const corpo = req.body ?? {};
         const { identificador, senha } = corpo;
 
-        // Verifica se os campos foram preenchidos
         if (!identificador || !senha) {
             return res.status(400).json({
                 mensagem: "Informe o identificador e a senha."
             });
         }
 
-        // Procura o usuário pelo identificador
         const usuario = await Usuario.findOne({
             identificador: String(identificador).trim().toLowerCase()
         });
 
-        // Verifica se o usuário existe e está ativo
         if (!usuario || !usuario.ativo) {
             return res.status(401).json({
                 mensagem: "Identificador ou senha inválidos."
             });
         }
 
-        // Compara a senha informada com o hash armazenado
         const senhaCorreta = await bcrypt.compare(
             String(senha),
             usuario.senhaHash
@@ -40,7 +36,6 @@ export const realizarLogin = async (req: Request, res: Response) => {
             });
         }
 
-        // Verifica se a chave de autenticação está configurada
         const segredo = process.env.JWT_SECRET;
 
         if (!segredo) {
@@ -49,7 +44,18 @@ export const realizarLogin = async (req: Request, res: Response) => {
             });
         }
 
-        // Gera o token de acesso
+        const cargosValidos = [
+            "administrador",
+            "gerente",
+            "colaborador"
+        ];
+
+        if (!cargosValidos.includes(usuario.cargo)) {
+            return res.status(403).json({
+                mensagem: "Cargo do usuário não reconhecido. Entre em contato com o administrador."
+            });
+        }
+
         const token = jwt.sign(
             {
                 id: usuario._id.toString(),
@@ -61,7 +67,6 @@ export const realizarLogin = async (req: Request, res: Response) => {
             }
         );
 
-        // Retorna os dados do usuário sem expor sua senha
         return res.status(200).json({
             mensagem: "Login realizado com sucesso!",
             token,

@@ -2,9 +2,14 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
+type CargoUsuario =
+    | "administrador"
+    | "gerente"
+    | "colaborador";
+
 interface DadosToken {
     id: string;
-    cargo: "administrador" | "funcionario";
+    cargo: CargoUsuario;
 }
 
 declare global {
@@ -40,6 +45,15 @@ export const autenticar = (
 
         const dados = jwt.verify(token, segredo) as DadosToken;
 
+        if (
+            !dados.id ||
+            !["administrador", "gerente", "colaborador"].includes(dados.cargo)
+        ) {
+            return res.status(401).json({
+                mensagem: "Token inválido ou com cargo não reconhecido."
+            });
+        }
+
         req.usuario = dados;
 
         next();
@@ -59,6 +73,23 @@ export const exigirAdministrador = (
     if (req.usuario?.cargo !== "administrador") {
         return res.status(403).json({
             mensagem: "Acesso permitido apenas para administradores."
+        });
+    }
+
+    next();
+};
+
+export const exigirGerenteOuAdministrador = (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    if (
+        req.usuario?.cargo !== "administrador" &&
+        req.usuario?.cargo !== "gerente"
+    ) {
+        return res.status(403).json({
+            mensagem: "Acesso permitido apenas para gerentes e administradores."
         });
     }
 

@@ -49,7 +49,7 @@ interface UsuarioLogado {
   id: string;
   nome: string;
   identificador: string;
-  cargo: "administrador" | "funcionario";
+  cargo: "administrador" | "gerente" | "colaborador" | "funcionario";
 }
 
 interface RespostaLogin {
@@ -62,7 +62,7 @@ interface Funcionario {
   id: string;
   nome: string;
   identificador: string;
-  cargo: "funcionario";
+  cargo: "administrador" | "gerente" | "colaborador" | "funcionario";
   ativo: boolean;
 }
 
@@ -70,9 +70,10 @@ interface FormularioFuncionario {
   nome: string;
   identificador: string;
   senha: string;
-  senhaAdministrador: string;
+  cargo: "gerente" | "colaborador";
   ativo: boolean;
 }
+
 
 interface Movimentacao {
   usuarioId: string;
@@ -96,7 +97,7 @@ type Pagina =
 
 type TipoModal = "cadastro" | "edicao" | "estoque";
 
-const API = "https://livraria-estoque.onrender.com";
+const API = "http://localhost:3000";
 
 const formularioInicial: FormularioLivro = {
   title: "",
@@ -114,7 +115,7 @@ const formularioFuncionarioInicial: FormularioFuncionario = {
   nome: "",
   identificador: "",
   senha: "",
-  senhaAdministrador: "",
+  cargo: "colaborador",
   ativo: true
 };
 
@@ -170,8 +171,6 @@ function App() {
     useState<FormularioFuncionario>(formularioFuncionarioInicial);
 
   const [mostrarSenhaFuncionario, setMostrarSenhaFuncionario] = useState(false);
-  const [mostrarSenhaAdministrador, setMostrarSenhaAdministrador] =
-    useState(false);
 
   const ehAdministrador = usuario?.cargo === "administrador";
 
@@ -648,7 +647,6 @@ function App() {
     setFuncionarioEditando(null);
     setFormularioFuncionario(formularioFuncionarioInicial);
     setMostrarSenhaFuncionario(false);
-    setMostrarSenhaAdministrador(false);
     setErro("");
     setModalFuncionarioAberto(true);
   };
@@ -663,64 +661,76 @@ function App() {
       nome: funcionario.nome,
       identificador: funcionario.identificador,
       senha: "",
-      senhaAdministrador: "",
+      cargo: funcionario.cargo === "gerente" ? "gerente" : "colaborador",
       ativo: funcionario.ativo
-    });
-
+  });
     setMostrarSenhaFuncionario(false);
-    setMostrarSenhaAdministrador(false);
     setErro("");
     setModalFuncionarioAberto(true);
   };
 
   // Salvar cadastro ou edição de funcionário
-  const salvarFuncionario = async (
-    evento: FormEvent<HTMLFormElement>
-  ) => {
-    evento.preventDefault();
+  
+const salvarFuncionario = async (
+  evento: FormEvent<HTMLFormElement>
+) => {
+  evento.preventDefault();
 
-    if (!ehAdministrador) return;
+  const podeGerenciarEquipe =
+    ehAdministrador || usuario?.cargo === "gerente";
 
-    setSalvando(true);
-    setErro("");
+  if (!podeGerenciarEquipe) return;
 
-    try {
-      const nome = formularioFuncionario.nome.trim();
+  setSalvando(true);
+  setErro("");
 
-      const identificadorFuncionario =
-        formularioFuncionario.identificador.trim();
+  try {
+    const nome = formularioFuncionario.nome.trim();
+    const identificadorFuncionario =
+      formularioFuncionario.identificador.trim();
 
-      const senhaFuncionario = formularioFuncionario.senha;
+    const senhaFuncionario = formularioFuncionario.senha;
 
-      if (!nome || !identificadorFuncionario) {
-        throw new Error("Preencha o nome e o identificador.");
-      }
+    if (!nome || !identificadorFuncionario) {
+      throw new Error("Preencha o nome e o identificador.");
+    }
 
-      let resposta: Response;
+    if (!senhaFuncionario.trim() && !funcionarioEditando) {
+      throw new Error("Informe uma senha para o funcionário.");
+    }
 
-      if (funcionarioEditando) {
-        const dadosFuncionario: {
-          nome: string;
-          identificador: string;
-          senha?: string;
-          ativo: boolean;
-        } = {
-          nome,
-          identificador: identificadorFuncionario,
-          ativo: formularioFuncionario.ativo
-        };
+    if (senhaFuncionario.trim() && senhaFuncionario.length < 8) {
+      throw new Error(
+        funcionarioEditando
+          ? "A nova senha deve ter pelo menos 8 caracteres."
+          : "A senha deve ter pelo menos 8 caracteres."
+      );
+    }
 
-        if (senhaFuncionario.trim()) {
-          if (senhaFuncionario.length < 8) {
-            throw new Error(
-              "A nova senha deve ter pelo menos 8 caracteres."
-            );
-          }
+    // Gerentes só podem cadastrar colaboradores.
+    if (!ehAdministrador && formularioFuncionario.cargo !== "colaborador") {
+      throw new Error("Gerentes só podem cadastrar colaboradores.");
+    }
 
-          dadosFuncionario.senha = senhaFuncionario;
-        }
+    const dadosFuncionario: {
+      nome: string;
+      identificador: string;
+      senha?: string;
+      cargo: "gerente" | "colaborador";
+      ativo: boolean;
+    } = {
+      nome,
+      identificador: identificadorFuncionario,
+      cargo: formularioFuncionario.cargo,
+      ativo: formularioFuncionario.ativo
+    };
 
-        resposta = await fetch(
+    if (senhaFuncionario.trim()) {
+      dadosFuncionario.senha = senhaFuncionario;
+    }
+
+    const resposta = funcionarioEditando
+      ? await fetch(
           `${API}/usuarios/funcionarios/${funcionarioEditando}`,
           {
             method: "PUT",
@@ -730,82 +740,60 @@ function App() {
             },
             body: JSON.stringify(dadosFuncionario)
           }
-        );
-      } else {
-        if (!senhaFuncionario) {
-          throw new Error("Informe uma senha para o funcionário.");
-        }
-
-        if (senhaFuncionario.length < 8) {
-          throw new Error(
-            "A senha deve ter pelo menos 8 caracteres."
-          );
-        }
-
-        if (!formularioFuncionario.senhaAdministrador) {
-          throw new Error(
-            "Informe sua senha de administrador para autorizar."
-          );
-        }
-
-        resposta = await fetch(`${API}/usuarios/funcionario`, {
+        )
+      : await fetch(`${API}/usuarios`, {
           method: "POST",
           headers: {
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`
           },
-          body: JSON.stringify({
-            nome,
-            identificador: identificadorFuncionario,
-            senha: senhaFuncionario,
-            senhaAdministrador: formularioFuncionario.senhaAdministrador
-          })
+          body: JSON.stringify(dadosFuncionario)
         });
-      }
 
-      if (resposta.status === 401) {
-        sair();
-        throw new Error("Sua sessão expirou. Faça login novamente.");
-      }
-
-      if (resposta.status === 403) {
-        const dados = await resposta.json().catch(() => null);
-
-        throw new Error(
-          dados?.mensagem ||
-          "A autorização não foi aceita. Confira a senha do administrador."
-        );
-      }
-
-      if (!resposta.ok) {
-        const dados = await resposta.json().catch(() => null);
-
-        throw new Error(
-          dados?.mensagem ||
-          (funcionarioEditando
-            ? "Não foi possível atualizar o funcionário."
-            : "Não foi possível cadastrar o funcionário.")
-        );
-      }
-
-      setModalFuncionarioAberto(false);
-      setFuncionarioEditando(null);
-      setFormularioFuncionario(formularioFuncionarioInicial);
-      setMostrarSenhaFuncionario(false);
-      setMostrarSenhaAdministrador(false);
-
-      await carregarFuncionarios();
-    } catch (error) {
-      console.error("Erro ao salvar funcionário:", error);
-
-      setErro(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível salvar o funcionário."
-      );
-    } finally {
-      setSalvando(false);
+    if (resposta.status === 401) {
+      sair();
+      throw new Error("Sua sessão expirou. Faça login novamente.");
     }
-  };
+
+    if (resposta.status === 403) {
+      const dados = await resposta.json().catch(() => null);
+
+      throw new Error(
+        dados?.mensagem ||
+        "Você não tem permissão para realizar essa ação."
+      );
+    }
+
+    if (!resposta.ok) {
+      const dados = await resposta.json().catch(() => null);
+
+      throw new Error(
+        dados?.mensagem ||
+        (funcionarioEditando
+          ? "Não foi possível atualizar o usuário."
+          : "Não foi possível cadastrar o usuário.")
+      );
+    }
+
+    setModalFuncionarioAberto(false);
+    setFuncionarioEditando(null);
+    setFormularioFuncionario(formularioFuncionarioInicial);
+    setMostrarSenhaFuncionario(false);
+    
+
+    await carregarFuncionarios();
+  } catch (error) {
+    console.error("Erro ao salvar funcionário:", error);
+
+    setErro(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível salvar o usuário."
+    );
+  } finally {
+    setSalvando(false);
+  }
+};
 
   const fecharModal = () => {
     setModalAberto(false);
@@ -820,8 +808,7 @@ function App() {
     setFuncionarioEditando(null);
     setFormularioFuncionario(formularioFuncionarioInicial);
     setMostrarSenhaFuncionario(false);
-    setMostrarSenhaAdministrador(false);
-    setErro("");
+        setErro("");
   };
 
   const tituloPagina = {
@@ -1768,55 +1755,24 @@ function App() {
                   </label>
                 )}
 
-                {!funcionarioEditando && (
-                  <label className="campo-completo">
-                    Sua senha de administrador
+            {ehAdministrador && (
+            <label className="campo-completo">
+              Cargo do usuário
 
-                    <div className="campo-senha">
-                      <input
-                        type={mostrarSenhaAdministrador ? "text" : "password"}
-                        value={formularioFuncionario.senhaAdministrador}
-                        onChange={(e) =>
-                          setFormularioFuncionario((anterior) => ({
-                            ...anterior,
-                            senhaAdministrador: e.target.value
-                          }))
-                        }
-                        placeholder="Digite sua senha para autorizar o cadastro"
-                        autoComplete="current-password"
-                        required
-                      />
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMostrarSenhaAdministrador(
-                            !mostrarSenhaAdministrador
-                          )
-                        }
-                        aria-label={
-                          mostrarSenhaAdministrador
-                            ? "Ocultar senha do administrador"
-                            : "Mostrar senha do administrador"
-                        }
-                        title={
-                          mostrarSenhaAdministrador
-                            ? "Ocultar senha"
-                            : "Mostrar senha"
-                        }
-                      >
-                        {mostrarSenhaAdministrador
-                          ? <EyeOff size={19} />
-                          : <Eye size={19} />}
-                      </button>
-                    </div>
-
-                    <small>
-                      Essa senha confirma sua autorização para criar a conta.
-                    </small>
-                  </label>
-                )}
-              </div>
+              <select
+                value={formularioFuncionario.cargo}
+                onChange={(e) =>
+                  setFormularioFuncionario((anterior) => ({
+                    ...anterior,
+                    cargo: e.target.value as "gerente" | "colaborador"
+                  }))
+                }
+              >
+                <option value="colaborador">Colaborador</option>
+                <option value="gerente">Gerente</option>
+              </select>
+            </label>
+          )}
 
               {erro && <p className="mensagem-erro">{erro}</p>}
 
