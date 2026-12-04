@@ -9,7 +9,8 @@ import {
     editarFuncionario,
     buscarMeuPerfil,
     atualizarMeuPerfil,
-    atualizarFotoPerfil
+    atualizarFotoPerfil,
+    removerFotoPerfil
 } from "../controllers/usuarioController";
 
 import {
@@ -30,6 +31,12 @@ router.put(
     autenticar,
     uploadFotoPerfil.single("foto"),
     atualizarFotoPerfil
+);
+
+router.delete(
+    "/perfil/foto",
+    autenticar,
+    removerFotoPerfil
 );
 
 const protegerCriacaoInicial = (

@@ -140,6 +140,60 @@ function recuperarUsuario(): UsuarioLogado | null {
   }
 }
 
+// GERA SUGESTÕES DE IDENTIFICADORES A PARTIR DO NOME
+function gerarSugestoesUsuario(
+  nome: string,
+  identificadoresExistentes: string[]
+): string[] {
+  const partes = nome
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((parte) =>
+      !["de", "da", "do", "das", "dos", "e"].includes(parte)
+    );
+
+  if (partes.length === 0) return [];
+
+  const primeiro = partes[0];
+  const segundo = partes[1] || "";
+  const ultimo = partes[partes.length - 1];
+  const sobrenomes = partes.slice(1);
+  const iniciais = partes.map((parte) => parte[0]).join("");
+
+  const sugestoes = [
+    primeiro + segundo,
+    primeiro + "." + segundo,
+    primeiro + ultimo,
+    primeiro + "." + ultimo,
+    primeiro + sobrenomes.join(""),
+    primeiro + "." + sobrenomes.join(""),
+    primeiro[0] + sobrenomes.join(""),
+    iniciais + ultimo,
+    segundo + ultimo,
+    segundo + "." + ultimo,
+    primeiro + segundo[0] + ultimo,
+    primeiro + "." + segundo + "." + ultimo
+  ];
+
+  const existentes = identificadoresExistentes.map((item) =>
+    item.trim().toLowerCase()
+  );
+
+  return [...new Set(sugestoes)]
+    .filter(
+      (sugestao) =>
+        sugestao.length >= 3 &&
+        !existentes.includes(sugestao) &&
+        sugestao !== ""
+    )
+    .slice(0, 10);
+}
+
 function App() {
   const [token, setToken] = useState(
     () => sessionStorage.getItem("token") || ""
@@ -154,12 +208,16 @@ function App() {
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [entrando, setEntrando] = useState(false);
 
+  const [menuPerfilAberto, setMenuPerfilAberto] = useState(false);
   const [menuAberto, setMenuAberto] = useState(true);
+
   const [livros, setLivros] = useState<Livro[]>([]);
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([]);
   const [carregandoFuncionarios, setCarregandoFuncionarios] = useState(false);
+
   const [movimentacoes, setMovimentacoes] = useState<Movimentacao[]>([]);
   const [carregandoMovimentacoes, setCarregandoMovimentacoes] = useState(false);
+
   const [busca, setBusca] = useState("");
   const [carregando, setCarregando] = useState(
     () => Boolean(sessionStorage.getItem("token"))
@@ -193,21 +251,25 @@ function App() {
   const [carregandoPerfil, setCarregandoPerfil] = useState(false);
   const [mostrarSenhaPerfil, setMostrarSenhaPerfil] = useState(false);
 
-  // Estados da foto de perfil.
-  const [fotoPerfil, setFotoPerfil] = useState(
-    usuario?.fotoPerfil || ""
-  );
+  const [fotoPerfil, setFotoPerfil] = useState(usuario?.fotoPerfil || "");
   const [fotoSelecionada, setFotoSelecionada] = useState<File | null>(null);
   const [previaFoto, setPreviaFoto] = useState("");
   const [enviandoFoto, setEnviandoFoto] = useState(false);
+  const [removendoFoto, setRemovendoFoto] = useState(false);
 
   const ehAdministrador = usuario?.cargo === "administrador";
 
-  // Administradores e gerentes podem gerenciar a equipe.
   const podeGerenciarEquipe =
     ehAdministrador || usuario?.cargo === "gerente";
 
-  // Cria uma prévia da imagem selecionada.
+  // SUGESTÕES DISPONÍVEIS PARA O NOVO FUNCIONÁRIO
+  const sugestoesIdentificador = funcionarioEditando
+    ? []
+    : gerarSugestoesUsuario(
+        formularioFuncionario.nome,
+        funcionarios.map((funcionario) => funcionario.identificador)
+      );
+
   useEffect(() => {
     if (!fotoSelecionada) {
       setPreviaFoto("");
@@ -220,7 +282,24 @@ function App() {
     return () => URL.revokeObjectURL(url);
   }, [fotoSelecionada]);
 
-  // Encerra a sessão.
+  useEffect(() => {
+    if (!menuPerfilAberto) return;
+
+    const fecharMenu = (evento: MouseEvent) => {
+      const alvo = evento.target as HTMLElement;
+
+      if (!alvo.closest(".area-menu-perfil")) {
+        setMenuPerfilAberto(false);
+      }
+    };
+
+    document.addEventListener("mousedown", fecharMenu);
+
+    return () => {
+      document.removeEventListener("mousedown", fecharMenu);
+    };
+  }, [menuPerfilAberto]);
+
   const sair = useCallback(() => {
     sessionStorage.removeItem("token");
     sessionStorage.removeItem("usuario");
@@ -237,14 +316,23 @@ function App() {
     setCarregandoFuncionarios(false);
     setCarregandoMovimentacoes(false);
     setPagina("dashboard");
+    setBusca("");
+    setMenuPerfilAberto(false);
+
     setModalAberto(false);
     setModalFuncionarioAberto(false);
+
     setFotoPerfil("");
     setFotoSelecionada(null);
     setPreviaFoto("");
+
+    setFormularioPerfil({
+      nome: "",
+      identificador: "",
+      senha: ""
+    });
   }, []);
 
-  // Carrega os livros.
   const carregarLivros = useCallback(async () => {
     if (!token) {
       setCarregando(false);
@@ -269,7 +357,7 @@ function App() {
       }
 
       const dados: Livro[] = await resposta.json();
-      setLivros(dados);
+      setLivros(Array.isArray(dados) ? dados : []);
     } catch (error) {
       console.error("Erro ao carregar livros:", error);
       setErro("Não foi possível conectar ao servidor.");
@@ -284,9 +372,8 @@ function App() {
     } else {
       setCarregando(false);
     }
-  }, [token, usuario, carregarLivros]);
+  }, [token, usuario?.id, carregarLivros]);
 
-  // Carrega os funcionários e respeita as permissões de cada cargo.
   const carregarFuncionarios = useCallback(async () => {
     if (!token || !podeGerenciarEquipe) {
       setFuncionarios([]);
@@ -308,18 +395,19 @@ function App() {
         return;
       }
 
-      if (!resposta.ok) {
-        const dados = await resposta.json().catch(() => null);
+      const dados = await resposta.json().catch(() => null);
 
+      if (!resposta.ok) {
         throw new Error(
           dados?.mensagem || "Não foi possível carregar os funcionários."
         );
       }
 
-      const dados: { funcionarios: Funcionario[] } =
-        await resposta.json();
+      const lista = Array.isArray(dados)
+        ? dados
+        : dados?.funcionarios || [];
 
-      setFuncionarios(dados.funcionarios);
+      setFuncionarios(lista);
     } catch (error) {
       console.error("Erro ao carregar funcionários:", error);
 
@@ -342,7 +430,6 @@ function App() {
     }
   }, [token, podeGerenciarEquipe, carregarFuncionarios]);
 
-  // Carrega o histórico de movimentações do estoque.
   const carregarMovimentacoes = useCallback(async () => {
     if (!token || !podeGerenciarEquipe) {
       setMovimentacoes([]);
@@ -365,6 +452,8 @@ function App() {
         return;
       }
 
+      const dados = await resposta.json().catch(() => null);
+
       if (resposta.status === 403) {
         throw new Error(
           "Você não tem permissão para visualizar as movimentações."
@@ -372,15 +461,12 @@ function App() {
       }
 
       if (!resposta.ok) {
-        const dados = await resposta.json().catch(() => null);
-
         throw new Error(
           dados?.mensagem || "Não foi possível carregar as movimentações."
         );
       }
 
-      const dados: Movimentacao[] = await resposta.json();
-      setMovimentacoes(dados);
+      setMovimentacoes(Array.isArray(dados) ? dados : []);
     } catch (error) {
       console.error("Erro ao carregar movimentações:", error);
 
@@ -404,93 +490,108 @@ function App() {
       carregarMovimentacoes();
     }
 
-    if (
-      usuario &&
-      !podeGerenciarEquipe &&
-      pagina === "movimentacoes"
-    ) {
+    if (usuario && !podeGerenciarEquipe && pagina === "movimentacoes") {
       setPagina("dashboard");
       setMovimentacoes([]);
     }
   }, [
     token,
-    usuario,
+    usuario?.id,
     pagina,
     podeGerenciarEquipe,
     carregarMovimentacoes
   ]);
 
-  // Carrega o perfil ao entrar na conta, inclusive para exibir a foto no cabeçalho.
-  useEffect(() => {
-    if (!token || !usuario) return;
+  const carregarPerfil = useCallback(async () => {
+    if (!token) return;
 
-    const carregarPerfil = async () => {
-      setCarregandoPerfil(true);
+    setCarregandoPerfil(true);
 
-      try {
-        const resposta = await fetch(`${API}/usuarios/perfil`, {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        });
-
-        if (resposta.status === 401) {
-          sair();
-          setErro("Sua sessão expirou. Faça login novamente.");
-          return;
+    try {
+      const resposta = await fetch(`${API}/usuarios/perfil`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`
         }
+      });
 
-        const dados = await resposta.json().catch(() => null);
-
-        if (!resposta.ok || !dados?.usuario) {
-          throw new Error(
-            dados?.mensagem || "Não foi possível carregar seu perfil."
-          );
-        }
-
-        const fotoAtual = dados.usuario.fotoPerfil || "";
-
-        setFotoPerfil(fotoAtual);
-
-        setFormularioPerfil({
-          nome: dados.usuario.nome || "",
-          identificador: dados.usuario.identificador || "",
-          senha: ""
-        });
-
-        setUsuario((anterior) => {
-          if (!anterior) return anterior;
-
-          const atualizado: UsuarioLogado = {
-            ...anterior,
-            id: dados.usuario.id || anterior.id,
-            nome: dados.usuario.nome,
-            identificador: dados.usuario.identificador,
-            cargo: dados.usuario.cargo,
-            fotoPerfil: fotoAtual
-          };
-
-          sessionStorage.setItem("usuario", JSON.stringify(atualizado));
-          return atualizado;
-        });
-      } catch (error) {
-        console.error("Erro ao carregar perfil:", error);
-        setErro(
-          error instanceof Error
-            ? error.message
-            : "Não foi possível carregar seu perfil."
-        );
-      } finally {
-        setCarregandoPerfil(false);
+      if (resposta.status === 401) {
+        sair();
+        setErro("Sua sessão expirou. Faça login novamente.");
+        return;
       }
-    };
 
-    carregarPerfil();
-  }, [token, usuario?.id, sair]);
+      const dados = await resposta.json().catch(() => null);
 
-  // Envia a foto selecionada para o Cloudinary.
+      if (!resposta.ok) {
+        throw new Error(
+          dados?.mensagem || "Não foi possível carregar seu perfil."
+        );
+      }
+
+      const dadosUsuario = dados?.usuario || dados;
+
+      if (
+        !dadosUsuario ||
+        typeof dadosUsuario !== "object" ||
+        !dadosUsuario.nome
+      ) {
+        throw new Error(
+          "O servidor não retornou os dados do perfil corretamente."
+        );
+      }
+
+      const fotoAtual = dadosUsuario.fotoPerfil || usuario?.fotoPerfil || "";
+
+      setFotoPerfil(fotoAtual);
+
+      setFormularioPerfil({
+        nome: dadosUsuario.nome || "",
+        identificador: dadosUsuario.identificador || "",
+        senha: ""
+      });
+
+      setUsuario((anterior) => {
+        if (!anterior) return anterior;
+
+        const atualizado: UsuarioLogado = {
+          ...anterior,
+          id: dadosUsuario.id || dadosUsuario._id || anterior.id,
+          nome: dadosUsuario.nome || anterior.nome,
+          identificador:
+            dadosUsuario.identificador || anterior.identificador,
+          cargo: dadosUsuario.cargo || anterior.cargo,
+          fotoPerfil: fotoAtual
+        };
+
+        sessionStorage.setItem("usuario", JSON.stringify(atualizado));
+
+        return atualizado;
+      });
+    } catch (error) {
+      console.error("Erro ao carregar perfil:", error);
+
+      setErro(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível carregar seu perfil."
+      );
+    } finally {
+      setCarregandoPerfil(false);
+    }
+  }, [token, sair, usuario?.fotoPerfil]);
+
+  useEffect(() => {
+    if (token && usuario) {
+      carregarPerfil();
+    }
+  }, [token, usuario?.id, carregarPerfil]);
+
   const enviarFotoPerfil = async () => {
-    if (!fotoSelecionada || !token || !usuario) return;
+    if (!fotoSelecionada || !token || !usuario) {
+      setErro("Selecione uma imagem antes de continuar.");
+      return;
+    }
 
     if (fotoSelecionada.size > 5 * 1024 * 1024) {
       setErro("A imagem deve ter no máximo 5 MB.");
@@ -504,7 +605,7 @@ function App() {
     ];
 
     if (!tiposPermitidos.includes(fotoSelecionada.type)) {
-      setErro("Formato inválido. Escolha uma imagem JPG, PNG ou WEBP.");
+      setErro("Formato inválido. Use JPG, PNG ou WEBP.");
       return;
     }
 
@@ -530,13 +631,20 @@ function App() {
 
       const dados = await resposta.json().catch(() => null);
 
-      if (!resposta.ok || !dados?.usuario) {
+      if (!resposta.ok) {
         throw new Error(
           dados?.mensagem || "Não foi possível enviar sua foto."
         );
       }
 
-      const novaFoto = dados.usuario.fotoPerfil || "";
+      const dadosUsuario = dados?.usuario || dados;
+      const novaFoto = dadosUsuario?.fotoPerfil;
+
+      if (!novaFoto) {
+        throw new Error(
+          "A foto foi enviada, mas o servidor não retornou o endereço da imagem."
+        );
+      }
 
       setFotoPerfil(novaFoto);
       setFotoSelecionada(null);
@@ -551,6 +659,7 @@ function App() {
         };
 
         sessionStorage.setItem("usuario", JSON.stringify(atualizado));
+
         return atualizado;
       });
 
@@ -568,7 +677,70 @@ function App() {
     }
   };
 
-  // Salva somente os dados da própria conta.
+  const removerFotoPerfil = async () => {
+  if (!token || !usuario || !fotoPerfil) return;
+
+  const confirmou = window.confirm(
+    "Tem certeza que deseja remover sua foto de perfil?"
+  );
+
+  if (!confirmou) return;
+
+  setRemovendoFoto(true);
+  setErro("");
+
+  try {
+    const resposta = await fetch(`${API}/usuarios/perfil/foto`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${token}`
+      }
+    });
+
+    if (resposta.status === 401) {
+      sair();
+      throw new Error("Sua sessão expirou. Faça login novamente.");
+    }
+
+    const dados = await resposta.json().catch(() => null);
+
+    if (!resposta.ok) {
+      throw new Error(
+        dados?.mensagem || "Não foi possível remover sua foto."
+      );
+    }
+
+    setFotoPerfil("");
+    setFotoSelecionada(null);
+    setPreviaFoto("");
+
+    setUsuario((anterior) => {
+      if (!anterior) return anterior;
+
+      const atualizado: UsuarioLogado = {
+        ...anterior,
+        fotoPerfil: ""
+      };
+
+      sessionStorage.setItem("usuario", JSON.stringify(atualizado));
+
+      return atualizado;
+    });
+
+    setErro("");
+  } catch (error) {
+    console.error("Erro ao remover foto:", error);
+
+    setErro(
+      error instanceof Error
+        ? error.message
+        : "Não foi possível remover sua foto de perfil."
+    );
+  } finally {
+    setRemovendoFoto(false);
+  }
+};
+
   const salvarPerfil = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
 
@@ -620,26 +792,37 @@ function App() {
 
       const dados = await resposta.json().catch(() => null);
 
-      if (!resposta.ok || !dados?.usuario) {
+      if (!resposta.ok) {
         throw new Error(
           dados?.mensagem || "Não foi possível atualizar seu perfil."
         );
       }
 
+      const dadosUsuario = dados?.usuario || dados;
+
+      if (!dadosUsuario?.nome || !dadosUsuario?.identificador) {
+        throw new Error(
+          "O servidor não retornou os dados atualizados corretamente."
+        );
+      }
+
       const usuarioAtualizado: UsuarioLogado = {
         ...usuario,
-        nome: dados.usuario.nome,
-        identificador: dados.usuario.identificador,
-        cargo: dados.usuario.cargo,
-        fotoPerfil: dados.usuario.fotoPerfil || fotoPerfil
+        id: dadosUsuario.id || dadosUsuario._id || usuario.id,
+        nome: dadosUsuario.nome,
+        identificador: dadosUsuario.identificador,
+        cargo: dadosUsuario.cargo || usuario.cargo,
+        fotoPerfil: dadosUsuario.fotoPerfil || fotoPerfil
       };
 
       setUsuario(usuarioAtualizado);
       sessionStorage.setItem("usuario", JSON.stringify(usuarioAtualizado));
 
+      setFotoPerfil(usuarioAtualizado.fotoPerfil || "");
+
       setFormularioPerfil({
-        nome: dados.usuario.nome,
-        identificador: dados.usuario.identificador,
+        nome: usuarioAtualizado.nome,
+        identificador: usuarioAtualizado.identificador,
         senha: ""
       });
 
@@ -647,6 +830,7 @@ function App() {
       setErro("");
     } catch (error) {
       console.error("Erro ao atualizar perfil:", error);
+
       setErro(
         error instanceof Error
           ? error.message
@@ -657,7 +841,6 @@ function App() {
     }
   };
 
-  // Login.
   const realizarLogin = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
 
@@ -673,17 +856,15 @@ function App() {
         body: JSON.stringify({ identificador, senha })
       });
 
-      const dados = await resposta.json() as Partial<RespostaLogin> & {
-        mensagem?: string;
-      };
+      const dados = await resposta.json().catch(() => null);
 
       if (!resposta.ok) {
         throw new Error(
-          dados.mensagem || "Não foi possível realizar o login."
+          dados?.mensagem || "Não foi possível realizar o login."
         );
       }
 
-      if (!dados.token || !dados.usuario) {
+      if (!dados?.token || !dados?.usuario) {
         throw new Error("O servidor retornou dados de login inválidos.");
       }
 
@@ -693,12 +874,20 @@ function App() {
       setToken(dados.token);
       setUsuario(dados.usuario);
       setFotoPerfil(dados.usuario.fotoPerfil || "");
+
+      setFormularioPerfil({
+        nome: dados.usuario.nome || "",
+        identificador: dados.usuario.identificador || "",
+        senha: ""
+      });
+
       setFotoSelecionada(null);
       setSenha("");
       setMostrarSenha(false);
       setPagina("dashboard");
       setBusca("");
       setCarregando(true);
+      setMenuPerfilAberto(false);
     } catch (error) {
       console.error("Erro ao realizar login:", error);
 
@@ -712,11 +901,10 @@ function App() {
     }
   };
 
-  // Indicadores.
   const totalLivros = livros.length;
 
   const totalUnidades = livros.reduce(
-    (total, livro) => total + livro.estoque,
+    (total, livro) => total + Number(livro.estoque || 0),
     0
   );
 
@@ -725,7 +913,8 @@ function App() {
   ).length;
 
   const valorEstoque = livros.reduce(
-    (total, livro) => total + livro.preco * livro.estoque,
+    (total, livro) =>
+      total + Number(livro.preco || 0) * Number(livro.estoque || 0),
     0
   );
 
@@ -735,7 +924,6 @@ function App() {
       currency: "BRL"
     }).format(valor);
 
-  // Filtra livros.
   const livrosFiltrados = livros.filter((livro) => {
     const termo = busca.toLowerCase();
 
@@ -750,7 +938,6 @@ function App() {
     return correspondeBusca && correspondeEstoque;
   });
 
-  // Filtra funcionários.
   const funcionariosFiltrados = funcionarios.filter((funcionario) => {
     const termo = busca.toLowerCase();
 
@@ -760,7 +947,6 @@ function App() {
     );
   });
 
-  // Filtra movimentações.
   const movimentacoesFiltradas = movimentacoes.filter((movimentacao) => {
     const termo = busca.toLowerCase();
 
@@ -772,7 +958,6 @@ function App() {
     );
   });
 
-  // Cadastro de livro.
   const abrirCadastro = () => {
     setTipoModal("cadastro");
     setLivroEditando(null);
@@ -781,7 +966,6 @@ function App() {
     setModalAberto(true);
   };
 
-  // Editar livro.
   const abrirEdicao = (livro: Livro) => {
     if (!ehAdministrador) return;
 
@@ -804,7 +988,6 @@ function App() {
     setModalAberto(true);
   };
 
-  // Atualizar estoque.
   const abrirAtualizacaoEstoque = (livro: Livro) => {
     setTipoModal("estoque");
     setLivroEditando(livro._id);
@@ -823,7 +1006,6 @@ function App() {
     }));
   };
 
-  // Salvar livro.
   const salvarLivro = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
 
@@ -917,7 +1099,6 @@ function App() {
     }
   };
 
-  // Excluir livro.
   const excluirLivro = async (livro: Livro) => {
     if (!ehAdministrador) return;
 
@@ -947,7 +1128,8 @@ function App() {
       }
 
       if (!resposta.ok) {
-        throw new Error("Não foi possível excluir o livro.");
+        const dados = await resposta.json().catch(() => null);
+        throw new Error(dados?.mensagem || "Não foi possível excluir o livro.");
       }
 
       await carregarLivros();
@@ -962,7 +1144,6 @@ function App() {
     }
   };
 
-  // Abrir cadastro de funcionário.
   const abrirCadastroFuncionario = () => {
     if (!podeGerenciarEquipe) return;
 
@@ -973,11 +1154,9 @@ function App() {
     setModalFuncionarioAberto(true);
   };
 
-  // Abrir edição de funcionário.
   const abrirEdicaoFuncionario = (funcionario: Funcionario) => {
     if (!podeGerenciarEquipe) return;
 
-    // Gerentes não podem editar outros gerentes.
     if (!ehAdministrador && funcionario.cargo === "gerente") {
       setErro("Gerentes só podem editar colaboradores.");
       return;
@@ -998,7 +1177,6 @@ function App() {
     setModalFuncionarioAberto(true);
   };
 
-  // Salvar cadastro ou edição de funcionário.
   const salvarFuncionario = async (
     evento: FormEvent<HTMLFormElement>
   ) => {
@@ -1013,7 +1191,6 @@ function App() {
       const nome = formularioFuncionario.nome.trim();
       const identificadorFuncionario =
         formularioFuncionario.identificador.trim();
-
       const senhaFuncionario = formularioFuncionario.senha;
 
       if (!nome || !identificadorFuncionario) {
@@ -1032,7 +1209,6 @@ function App() {
         );
       }
 
-      // Gerentes só podem cadastrar ou editar colaboradores.
       if (
         !ehAdministrador &&
         formularioFuncionario.cargo !== "colaborador"
@@ -1069,7 +1245,7 @@ function App() {
               body: JSON.stringify(dadosFuncionario)
             }
           )
-        : await fetch(`${API}/usuarios`, {
+        : await fetch(`${API}/usuarios/funcionario`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1083,9 +1259,9 @@ function App() {
         throw new Error("Sua sessão expirou. Faça login novamente.");
       }
 
-      if (resposta.status === 403) {
-        const dados = await resposta.json().catch(() => null);
+      const dados = await resposta.json().catch(() => null);
 
+      if (resposta.status === 403) {
         throw new Error(
           dados?.mensagem ||
           "Você não tem permissão para realizar essa ação."
@@ -1093,8 +1269,6 @@ function App() {
       }
 
       if (!resposta.ok) {
-        const dados = await resposta.json().catch(() => null);
-
         throw new Error(
           dados?.mensagem ||
           (funcionarioEditando
@@ -1138,7 +1312,15 @@ function App() {
     setErro("");
   };
 
-  const tituloPagina = {
+  const abrirPaginaPerfil = () => {
+    setPagina("perfil");
+    setMenuPerfilAberto(false);
+    setBusca("");
+    setErro("");
+    setMostrarSenhaPerfil(false);
+  };
+
+  const tituloPagina: Record<Pagina, string> = {
     dashboard: "Painel",
     livros: "Livros",
     estoque: "Estoque",
@@ -1147,7 +1329,13 @@ function App() {
     perfil: "Meu Perfil"
   };
 
-  // Tela de login.
+  const cargoFormatado =
+    usuario?.cargo === "administrador"
+      ? "Administrador"
+      : usuario?.cargo === "gerente"
+        ? "Gerente"
+        : "Colaborador";
+
   if (!token || !usuario) {
     return (
       <div className="tela-login">
@@ -1224,6 +1412,7 @@ function App() {
           <img src="/cozy-logo.png" alt="Cozy Book Store" />
         </div>
 
+        {/* MENU LATERAL */}
         <nav>
           <p className="nav-titulo">MENU PRINCIPAL</p>
 
@@ -1269,20 +1458,7 @@ function App() {
             <span>Estoque</span>
           </a>
 
-          <a
-            href="#perfil"
-            className={pagina === "perfil" ? "ativo" : ""}
-            onClick={(e) => {
-              e.preventDefault();
-              setPagina("perfil");
-              setBusca("");
-              setErro("");
-              setMostrarSenhaPerfil(false);
-            }}
-          >
-            <UserCircle size={19} />
-            <span>Meu Perfil</span>
-          </a>
+          {/* Meu Perfil foi removido daqui. */}
 
           {podeGerenciarEquipe && (
             <a
@@ -1331,6 +1507,7 @@ function App() {
         <header className="topbar">
           <button
             className="menu-btn"
+            type="button"
             onClick={() => setMenuAberto(!menuAberto)}
             aria-label="Abrir ou fechar menu"
           >
@@ -1340,35 +1517,78 @@ function App() {
           <div className="perfil">
             <div className="perfil-info">
               <strong>{usuario.nome}</strong>
-              <span>
-                {usuario.cargo === "administrador"
-                  ? "Administrador"
-                  : usuario.cargo === "gerente"
-                    ? "Gerente"
-                    : "Colaborador"}
-              </span>
+              <span>{cargoFormatado}</span>
             </div>
 
             <div
-              className="avatar"
-              style={{
-                overflow: "hidden",
-                padding: 0
-              }}
+              className="area-menu-perfil"
+              style={{ position: "relative" }}
             >
-              {fotoPerfil || usuario.fotoPerfil ? (
-                <img
-                  src={fotoPerfil || usuario.fotoPerfil}
-                  alt={`Foto de perfil de ${usuario.nome}`}
+              <button
+                type="button"
+                className="avatar"
+                style={{
+                  overflow: "hidden",
+                  padding: 0,
+                  cursor: "pointer",
+                  border: "none"
+                }}
+                onClick={() =>
+                  setMenuPerfilAberto((aberto) => !aberto)
+                }
+                title="Abrir menu do perfil"
+                aria-expanded={menuPerfilAberto}
+                aria-label="Abrir menu do perfil"
+              >
+                {fotoPerfil || usuario.fotoPerfil ? (
+                  <img
+                    src={fotoPerfil || usuario.fotoPerfil}
+                    alt={`Foto de perfil de ${usuario.nome}`}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      borderRadius: "50%"
+                    }}
+                  />
+                ) : (
+                  usuario.nome.charAt(0).toUpperCase()
+                )}
+              </button>
+
+              {menuPerfilAberto && (
+                <div
+                  className="menu-perfil"
                   style={{
-                    width: "100%",
-                    height: "100%",
-                    objectFit: "cover",
-                    borderRadius: "50%"
+                    position: "absolute",
+                    top: "calc(100% + 10px)",
+                    right: 0,
+                    zIndex: 1000
                   }}
-                />
-              ) : (
-                usuario.nome.charAt(0).toUpperCase()
+                >
+                  <div className="menu-perfil-info">
+                    <strong>{usuario.nome}</strong>
+                    <span>{cargoFormatado}</span>
+                  </div>
+
+                  <div className="menu-perfil-divisor" />
+
+                  <button
+                    type="button"
+                    onClick={abrirPaginaPerfil}
+                  >
+                    <UserCircle size={17} />
+                    Meu Perfil
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={sair}
+                  >
+                    <LogOut size={17} />
+                    Sair
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1384,7 +1604,6 @@ function App() {
           </div>
         </header>
 
-        {/* Conteúdo principal da página. */}
         <section className="pagina">
           <div className="titulo-pagina">
             <div>
@@ -1440,12 +1659,15 @@ function App() {
 
           {erro && <p className="mensagem-erro">{erro}</p>}
 
+          {/* PÁGINA MEU PERFIL */}
           {pagina === "perfil" && (
             <div className="secao-livros">
               <div className="secao-header">
                 <div>
                   <h2>Informações da minha conta</h2>
-                  <p>Atualize seus dados de acesso e mantenha seu perfil em dia.</p>
+                  <p>
+                    Atualize seus dados de acesso e mantenha seu perfil em dia.
+                  </p>
                 </div>
               </div>
 
@@ -1455,7 +1677,6 @@ function App() {
                 </div>
               ) : (
                 <>
-                  {/* Área de foto de perfil. */}
                   <div
                     className="perfil-foto-area"
                     style={{
@@ -1499,7 +1720,9 @@ function App() {
                     </div>
 
                     <div style={{ flex: 1, minWidth: "220px" }}>
-                      <h3 style={{ margin: "0 0 8px" }}>Foto de perfil</h3>
+                      <h3 style={{ margin: "0 0 8px" }}>
+                        Foto de perfil
+                      </h3>
 
                       <p style={{ margin: "0 0 14px" }}>
                         Escolha uma imagem JPG, PNG ou WEBP de até 5 MB.
@@ -1517,6 +1740,7 @@ function App() {
                       >
                         <Camera size={17} />
                         Escolher imagem
+
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
@@ -1558,18 +1782,37 @@ function App() {
                         </p>
                       )}
 
-                      <div>
-                        <button
-                          type="button"
-                          className="botao-principal"
-                          onClick={enviarFotoPerfil}
-                          disabled={!fotoSelecionada || enviandoFoto}
-                        >
-                          <Camera size={17} />
-                          {enviandoFoto ? "Enviando foto..." : "Salvar foto"}
-                        </button>
-                      </div>
-                    </div>
+                    <div
+                    style={{
+                      display: "flex",
+                      gap: "10px",
+                      flexWrap: "wrap",
+                      alignItems: "center"
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="botao-principal"
+                      onClick={enviarFotoPerfil}
+                      disabled={!fotoSelecionada || enviandoFoto || removendoFoto}
+                    >
+                      <Camera size={17} />
+                      {enviandoFoto ? "Enviando foto..." : "Salvar foto"}
+                    </button>
+
+                    {fotoPerfil && (
+                      <button
+                        type="button"
+                        className="botao-cancelar"
+                        onClick={removerFotoPerfil}
+                        disabled={enviandoFoto || removendoFoto}
+                      >
+                        <Trash2 size={17} />
+                        {removendoFoto ? "Removendo..." : "Remover foto"}
+                      </button>
+                    )}
+                  </div>
+                  </div>
                   </div>
 
                   <form onSubmit={salvarPerfil}>
@@ -1609,6 +1852,7 @@ function App() {
 
                       <label className="campo-completo">
                         Nova senha
+
                         <div className="campo-senha">
                           <input
                             type={mostrarSenhaPerfil ? "text" : "password"}
@@ -1622,38 +1866,48 @@ function App() {
                             placeholder="Deixe vazio para manter a senha atual"
                             autoComplete="new-password"
                           />
+
                           <button
                             type="button"
-                            onClick={() => setMostrarSenhaPerfil(!mostrarSenhaPerfil)}
-                            aria-label={mostrarSenhaPerfil ? "Ocultar senha" : "Mostrar senha"}
-                            title={mostrarSenhaPerfil ? "Ocultar senha" : "Mostrar senha"}
+                            onClick={() =>
+                              setMostrarSenhaPerfil(!mostrarSenhaPerfil)
+                            }
+                            aria-label={
+                              mostrarSenhaPerfil
+                                ? "Ocultar senha"
+                                : "Mostrar senha"
+                            }
+                            title={
+                              mostrarSenhaPerfil
+                                ? "Ocultar senha"
+                                : "Mostrar senha"
+                            }
                           >
                             {mostrarSenhaPerfil
                               ? <EyeOff size={19} />
                               : <Eye size={19} />}
                           </button>
                         </div>
-                        <small>Se quiser trocar a senha, informe uma nova com pelo menos 8 caracteres.</small>
+
+                        <small>
+                          Se quiser trocar a senha, informe uma nova com pelo
+                          menos 8 caracteres.
+                        </small>
                       </label>
 
                       <label className="campo-completo">
                         Cargo
                         <input
                           type="text"
-                          value={
-                            usuario.cargo === "administrador"
-                              ? "Administrador"
-                              : usuario.cargo === "gerente"
-                                ? "Gerente"
-                                : "Colaborador"
-                          }
+                          value={cargoFormatado}
                           readOnly
                         />
-                        <small>O cargo é definido pela administração e não pode ser alterado nesta página.</small>
+                        <small>
+                          O cargo é definido pela administração e não pode ser
+                          alterado nesta página.
+                        </small>
                       </label>
                     </div>
-
-                    {erro && <p className="mensagem-erro">{erro}</p>}
 
                     <div className="modal-acoes">
                       <button
@@ -1671,6 +1925,7 @@ function App() {
             </div>
           )}
 
+          {/* PAINEL */}
           {pagina === "dashboard" && (
             <div className="cards">
               <div className="card">
@@ -1692,7 +1947,9 @@ function App() {
                 <h2 className="card-valor">
                   {carregando ? "..." : totalUnidades}
                 </h2>
-                <small className="card-descricao">Exemplares disponíveis</small>
+                <small className="card-descricao">
+                  Exemplares disponíveis
+                </small>
               </div>
 
               <div className="card">
@@ -1703,7 +1960,9 @@ function App() {
                 <h2 className="card-valor">
                   {carregando ? "..." : estoqueBaixo}
                 </h2>
-                <small className="card-descricao">Precisam de reposição</small>
+                <small className="card-descricao">
+                  Precisam de reposição
+                </small>
               </div>
 
               <div className="card">
@@ -1714,12 +1973,14 @@ function App() {
                 <h2 className="card-valor">
                   {carregando ? "..." : formatarMoeda(valorEstoque)}
                 </h2>
-                <small className="card-descricao">Valor dos exemplares</small>
+                <small className="card-descricao">
+                  Valor dos exemplares
+                </small>
               </div>
             </div>
           )}
 
-          {/* Área de gerenciamento da equipe. */}
+          {/* FUNCIONÁRIOS */}
           {pagina === "funcionarios" && podeGerenciarEquipe && (
             <div className="secao-livros">
               <div className="secao-header">
@@ -1728,9 +1989,7 @@ function App() {
                   <p>Consulte e gerencie os usuários da sua equipe.</p>
                 </div>
 
-                <strong>
-                  {funcionarios.length} funcionário(s)
-                </strong>
+                <strong>{funcionarios.length} funcionário(s)</strong>
               </div>
 
               <div className="busca">
@@ -1769,7 +2028,9 @@ function App() {
                       <div className="acoes-livro">
                         <button
                           type="button"
-                          onClick={() => abrirEdicaoFuncionario(funcionario)}
+                          onClick={() =>
+                            abrirEdicaoFuncionario(funcionario)
+                          }
                           aria-label={`Editar ${funcionario.nome}`}
                           title="Editar funcionário"
                         >
@@ -1811,16 +2072,20 @@ function App() {
             </div>
           )}
 
-          {/* Histórico de movimentações do estoque. */}
+          {/* MOVIMENTAÇÕES */}
           {pagina === "movimentacoes" && podeGerenciarEquipe && (
             <div className="secao-livros">
               <div className="secao-header">
                 <div>
                   <h2>Histórico de movimentações</h2>
-                  <p>Veja quem alterou o estoque e quais foram as quantidades.</p>
+                  <p>
+                    Veja quem alterou o estoque e quais foram as quantidades.
+                  </p>
                 </div>
 
-                <strong>{movimentacoesFiltradas.length} registro(s)</strong>
+                <strong>
+                  {movimentacoesFiltradas.length} registro(s)
+                </strong>
               </div>
 
               <div className="busca">
@@ -1849,7 +2114,9 @@ function App() {
                         <span>
                           {movimentacao.autorLivro} · SKU: {movimentacao.sku}
                         </span>
-                        <span>Responsável: {movimentacao.nomeUsuario}</span>
+                        <span>
+                          Responsável: {movimentacao.nomeUsuario}
+                        </span>
                       </div>
 
                       <span className="livro-genero">
@@ -1861,7 +2128,8 @@ function App() {
                       </span>
 
                       <span className="livro-estoque">
-                        {movimentacao.quantidadeAnterior} → {movimentacao.quantidadeNova} un.
+                        {movimentacao.quantidadeAnterior} →{" "}
+                        {movimentacao.quantidadeNova} un.
                       </span>
 
                       <span className="livro-preco">
@@ -1895,138 +2163,142 @@ function App() {
             </div>
           )}
 
-          {/* Área de livros. */}
+          {/* LIVROS E ESTOQUE */}
           {pagina !== "funcionarios" &&
             pagina !== "movimentacoes" &&
             pagina !== "perfil" && (
-            <div className="secao-livros">
-              <div className="secao-header">
-                <div>
-                  <h2>
-                    {pagina === "estoque"
-                      ? "Livros com estoque baixo"
-                      : pagina === "livros"
-                        ? "Todos os livros"
-                        : "Seus livros"}
-                  </h2>
+              <div className="secao-livros">
+                <div className="secao-header">
+                  <div>
+                    <h2>
+                      {pagina === "estoque"
+                        ? "Livros com estoque baixo"
+                        : pagina === "livros"
+                          ? "Todos os livros"
+                          : "Seus livros"}
+                    </h2>
 
-                  <p>
-                    {pagina === "estoque"
-                      ? "Livros com 5 unidades ou menos."
-                      : "Gerencie os livros cadastrados na livraria."}
-                  </p>
-                </div>
-
-                <div className="busca">
-                  <Search size={18} />
-                  <input
-                    type="text"
-                    placeholder="Buscar livro..."
-                    value={busca}
-                    onChange={(e) => setBusca(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {carregando ? (
-                <div className="estado-vazio">
-                  <p>Carregando livros...</p>
-                </div>
-              ) : livrosFiltrados.length > 0 ? (
-                <div className="lista-livros">
-                  {livrosFiltrados.map((livro) => (
-                    <div className="item-livro" key={livro._id}>
-                      <div className="livro-info">
-                        <strong>{livro.title}</strong>
-                        <span>{livro.author}</span>
-                      </div>
-
-                      <span className="livro-genero">{livro.genero}</span>
-
-                      <span className="livro-estoque">
-                        {livro.estoque === 0
-                          ? "Esgotado"
-                          : `${livro.estoque} unidades`}
-                      </span>
-
-                      <strong className="livro-preco">
-                        {formatarMoeda(livro.preco)}
-                      </strong>
-
-                      <div className="acoes-livro">
-                        {ehAdministrador && (
-                          <button
-                            type="button"
-                            onClick={() => abrirEdicao(livro)}
-                            aria-label={`Editar ${livro.title}`}
-                            title="Editar dados do livro"
-                          >
-                            <Pencil size={17} />
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => abrirAtualizacaoEstoque(livro)}
-                          aria-label={`Atualizar estoque de ${livro.title}`}
-                          title="Atualizar estoque"
-                        >
-                          <Package size={17} />
-                        </button>
-
-                        {ehAdministrador && (
-                          <button
-                            type="button"
-                            onClick={() => excluirLivro(livro)}
-                            aria-label={`Excluir ${livro.title}`}
-                            title="Excluir livro"
-                          >
-                            <Trash2 size={17} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="estado-vazio">
-                  <div className="livro-ilustracao">
-                    <ShoppingBag size={35} />
+                    <p>
+                      {pagina === "estoque"
+                        ? "Livros com 5 unidades ou menos."
+                        : "Gerencie os livros cadastrados na livraria."}
+                    </p>
                   </div>
 
-                  <h3>
-                    {busca
-                      ? "Nenhum livro encontrado"
-                      : pagina === "estoque"
-                        ? "Nenhum livro com estoque baixo"
-                        : "Nenhum livro por aqui ainda"}
-                  </h3>
-
-                  <p>
-                    {busca
-                      ? "Tente pesquisar por outro título, autor ou SKU."
-                      : pagina === "estoque"
-                        ? "Todos os livros estão com estoque acima de 5 unidades."
-                        : "Seus livros cadastrados aparecerão nesta seção."}
-                  </p>
-
-                  {pagina !== "estoque" && !busca && (
-                    <button
-                      type="button"
-                      className="botao-principal"
-                      onClick={abrirCadastro}
-                    >
-                      <Plus size={18} /> Cadastrar primeiro livro
-                    </button>
-                  )}
+                  <div className="busca">
+                    <Search size={18} />
+                    <input
+                      type="text"
+                      placeholder="Buscar livro..."
+                      value={busca}
+                      onChange={(e) => setBusca(e.target.value)}
+                    />
+                  </div>
                 </div>
-              )}
-            </div>
-          )}
+
+                {carregando ? (
+                  <div className="estado-vazio">
+                    <p>Carregando livros...</p>
+                  </div>
+                ) : livrosFiltrados.length > 0 ? (
+                  <div className="lista-livros">
+                    {livrosFiltrados.map((livro) => (
+                      <div className="item-livro" key={livro._id}>
+                        <div className="livro-info">
+                          <strong>{livro.title}</strong>
+                          <span>{livro.author}</span>
+                        </div>
+
+                        <span className="livro-genero">
+                          {livro.genero}
+                        </span>
+
+                        <span className="livro-estoque">
+                          {livro.estoque === 0
+                            ? "Esgotado"
+                            : `${livro.estoque} unidades`}
+                        </span>
+
+                        <strong className="livro-preco">
+                          {formatarMoeda(livro.preco)}
+                        </strong>
+
+                        <div className="acoes-livro">
+                          {ehAdministrador && (
+                            <button
+                              type="button"
+                              onClick={() => abrirEdicao(livro)}
+                              aria-label={`Editar ${livro.title}`}
+                              title="Editar dados do livro"
+                            >
+                              <Pencil size={17} />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              abrirAtualizacaoEstoque(livro)
+                            }
+                            aria-label={`Atualizar estoque de ${livro.title}`}
+                            title="Atualizar estoque"
+                          >
+                            <Package size={17} />
+                          </button>
+
+                          {ehAdministrador && (
+                            <button
+                              type="button"
+                              onClick={() => excluirLivro(livro)}
+                              aria-label={`Excluir ${livro.title}`}
+                              title="Excluir livro"
+                            >
+                              <Trash2 size={17} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="estado-vazio">
+                    <div className="livro-ilustracao">
+                      <ShoppingBag size={35} />
+                    </div>
+
+                    <h3>
+                      {busca
+                        ? "Nenhum livro encontrado"
+                        : pagina === "estoque"
+                          ? "Nenhum livro com estoque baixo"
+                          : "Nenhum livro por aqui ainda"}
+                    </h3>
+
+                    <p>
+                      {busca
+                        ? "Tente pesquisar por outro título, autor ou SKU."
+                        : pagina === "estoque"
+                          ? "Todos os livros estão com estoque acima de 5 unidades."
+                          : "Seus livros cadastrados aparecerão nesta seção."}
+                    </p>
+
+                    {pagina !== "estoque" && !busca && (
+                      <button
+                        type="button"
+                        className="botao-principal"
+                        onClick={abrirCadastro}
+                      >
+                        <Plus size={18} /> Cadastrar primeiro livro
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
         </section>
       </main>
 
-      {/* Modal de livros. */}
+      {/* MODAL DE LIVROS */}
       {modalAberto && (
         <div className="modal-fundo" onClick={fecharModal}>
           <div
@@ -2073,7 +2345,9 @@ function App() {
                       min="0"
                       step="1"
                       value={quantidadeEstoque}
-                      onChange={(e) => setQuantidadeEstoque(e.target.value)}
+                      onChange={(e) =>
+                        setQuantidadeEstoque(e.target.value)
+                      }
                       placeholder="Informe a quantidade"
                     />
                   </label>
@@ -2085,7 +2359,9 @@ function App() {
                     <input
                       required
                       value={formulario.title}
-                      onChange={(e) => atualizarCampo("title", e.target.value)}
+                      onChange={(e) =>
+                        atualizarCampo("title", e.target.value)
+                      }
                       placeholder="Nome do livro"
                     />
                   </label>
@@ -2095,7 +2371,9 @@ function App() {
                     <input
                       required
                       value={formulario.author}
-                      onChange={(e) => atualizarCampo("author", e.target.value)}
+                      onChange={(e) =>
+                        atualizarCampo("author", e.target.value)
+                      }
                       placeholder="Nome do autor"
                     />
                   </label>
@@ -2107,7 +2385,9 @@ function App() {
                       type="number"
                       min="0"
                       value={formulario.ano_pub}
-                      onChange={(e) => atualizarCampo("ano_pub", e.target.value)}
+                      onChange={(e) =>
+                        atualizarCampo("ano_pub", e.target.value)
+                      }
                     />
                   </label>
 
@@ -2157,7 +2437,9 @@ function App() {
                     <input
                       required
                       value={formulario.genero}
-                      onChange={(e) => atualizarCampo("genero", e.target.value)}
+                      onChange={(e) =>
+                        atualizarCampo("genero", e.target.value)
+                      }
                       placeholder="Ex.: Romance"
                     />
                   </label>
@@ -2170,7 +2452,9 @@ function App() {
                       min="0"
                       step="0.01"
                       value={formulario.preco}
-                      onChange={(e) => atualizarCampo("preco", e.target.value)}
+                      onChange={(e) =>
+                        atualizarCampo("preco", e.target.value)
+                      }
                       placeholder="0,00"
                     />
                   </label>
@@ -2180,7 +2464,9 @@ function App() {
                     <input
                       required
                       value={formulario.sku}
-                      onChange={(e) => atualizarCampo("sku", e.target.value)}
+                      onChange={(e) =>
+                        atualizarCampo("sku", e.target.value)
+                      }
                       placeholder="Ex.: LIV-0003"
                     />
                   </label>
@@ -2220,7 +2506,7 @@ function App() {
         </div>
       )}
 
-      {/* Modal de cadastro e edição de funcionário. */}
+      {/* MODAL DE FUNCIONÁRIOS */}
       {modalFuncionarioAberto && (
         <div
           className="modal-fundo"
@@ -2274,9 +2560,14 @@ function App() {
                   />
                 </label>
 
-                <label className="campo-completo">
-                  Identificador
+                {/* IDENTIFICADOR COM SUGESTÕES AUTOMÁTICAS */}
+                <div className="campo-completo">
+                  <label htmlFor="identificador-funcionario">
+                    Identificador
+                  </label>
+
                   <input
+                    id="identificador-funcionario"
                     required
                     value={formularioFuncionario.identificador}
                     onChange={(e) =>
@@ -2286,8 +2577,41 @@ function App() {
                       }))
                     }
                     placeholder="Usuário de acesso"
+                    autoComplete="username"
                   />
-                </label>
+
+                  {!funcionarioEditando &&
+                    formularioFuncionario.nome.trim() && (
+                      <div className="sugestoes-usuario">
+                        <small>Sugestões de usuário:</small>
+
+                        {sugestoesIdentificador.length > 0 ? (
+                          <div className="lista-sugestoes-usuario">
+                            {sugestoesIdentificador.map((sugestao) => (
+                              <button
+                                key={sugestao}
+                                type="button"
+                                className="sugestao-usuario"
+                                onClick={() =>
+                                  setFormularioFuncionario((anterior) => ({
+                                    ...anterior,
+                                    identificador: sugestao
+                                  }))
+                                }
+                              >
+                                {sugestao}
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <small>
+                            Não há sugestões disponíveis. Você pode digitar
+                            um usuário manualmente.
+                          </small>
+                        )}
+                      </div>
+                    )}
+                </div>
 
                 <label className="campo-completo">
                   {funcionarioEditando
@@ -2316,7 +2640,9 @@ function App() {
                     <button
                       type="button"
                       onClick={() =>
-                        setMostrarSenhaFuncionario(!mostrarSenhaFuncionario)
+                        setMostrarSenhaFuncionario(
+                          !mostrarSenhaFuncionario
+                        )
                       }
                       aria-label={
                         mostrarSenhaFuncionario
@@ -2372,7 +2698,9 @@ function App() {
                       onChange={(e) =>
                         setFormularioFuncionario((anterior) => ({
                           ...anterior,
-                          cargo: e.target.value as "gerente" | "colaborador"
+                          cargo: e.target.value as
+                            | "gerente"
+                            | "colaborador"
                         }))
                       }
                     >

@@ -280,9 +280,10 @@ export const listarFuncionarios = async (req: Request, res: Response) => {
                 nome: usuario.nome,
                 identificador: usuario.identificador,
                 cargo: usuario.cargo === "funcionario"
-                    ? "colaborador"
-                    : usuario.cargo,
-                ativo: usuario.ativo
+                ? "colaborador"
+                : usuario.cargo,
+                ativo: usuario.ativo,
+                fotoPerfil: usuario.fotoPerfil || ""
             }))
         });
 
@@ -619,6 +620,56 @@ export const atualizarFotoPerfil = async (
 
         return res.status(500).json({
             mensagem: "Erro ao enviar a foto de perfil."
+        });
+    }
+};
+
+// Remove a foto de perfil do usuário autenticado
+export const removerFotoPerfil = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        const usuario = await Usuario.findById(req.usuario?.id);
+
+        if (!usuario) {
+            return res.status(404).json({
+                mensagem: "Usuário não encontrado."
+            });
+        }
+
+        const fotoAntiga = usuario.fotoPerfilPublicId;
+
+        usuario.fotoPerfil = "";
+        usuario.fotoPerfilPublicId = "";
+
+        await usuario.save();
+
+        if (fotoAntiga) {
+            try {
+                await cloudinary.uploader.destroy(fotoAntiga, {
+                    resource_type: "image"
+                });
+            } catch (erro) {
+                console.error("Erro ao remover foto do Cloudinary:", erro);
+            }
+        }
+
+        return res.status(200).json({
+            mensagem: "Foto de perfil removida com sucesso!",
+            usuario: {
+                id: usuario._id.toString(),
+                nome: usuario.nome,
+                identificador: usuario.identificador,
+                fotoPerfil: ""
+            }
+        });
+
+    } catch (erro) {
+        console.error("Erro ao remover foto de perfil:", erro);
+
+        return res.status(500).json({
+            mensagem: "Erro ao remover a foto de perfil."
         });
     }
 };

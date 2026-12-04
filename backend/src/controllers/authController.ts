@@ -71,11 +71,12 @@ export const realizarLogin = async (req: Request, res: Response) => {
             mensagem: "Login realizado com sucesso!",
             token,
             usuario: {
-                id: usuario._id.toString(),
-                nome: usuario.nome,
-                identificador: usuario.identificador,
-                cargo: usuario.cargo
-            }
+            id: usuario._id.toString(),
+            nome: usuario.nome,
+            identificador: usuario.identificador,
+            cargo: usuario.cargo,
+            fotoPerfil: usuario.fotoPerfil || ""
+}
         });
 
     } catch (erro) {
