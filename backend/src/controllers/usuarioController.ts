@@ -264,6 +264,16 @@ export const listarFuncionarios = async (req: Request, res: Response) => {
             .select("-senhaHash")
             .exec() as unknown as IUsuario[];
 
+            console.log("USUÁRIOS ENCONTRADOS:", usuarios.length);
+
+            console.log(
+                "CARGOS ENCONTRADOS:",
+                usuarios.map((usuario) => ({
+                    nome: usuario.nome,
+                    cargo: usuario.cargo
+                }))
+            );
+
         const funcionariosFiltrados = usuarios.filter((usuario) => {
             if (cargoSolicitante === "administrador") {
                 return ["gerente", "colaborador", "funcionario"].includes(
