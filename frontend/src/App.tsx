@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   BookOpen,
@@ -16,7 +17,9 @@ import {
   LogOut,
   Eye,
   EyeOff,
-  History
+  History,
+  UserCircle,
+  Camera
 } from "lucide-react";
 import "./App.css";
 
@@ -45,11 +48,14 @@ interface FormularioLivro {
   sku: string;
 }
 
+type Cargo = "administrador" | "gerente" | "colaborador" | "funcionario";
+
 interface UsuarioLogado {
   id: string;
   nome: string;
   identificador: string;
-  cargo: "administrador" | "gerente" | "colaborador" | "funcionario";
+  cargo: Cargo;
+  fotoPerfil?: string;
 }
 
 interface RespostaLogin {
@@ -62,7 +68,7 @@ interface Funcionario {
   id: string;
   nome: string;
   identificador: string;
-  cargo: "administrador" | "gerente" | "colaborador" | "funcionario";
+  cargo: Cargo;
   ativo: boolean;
 }
 
@@ -74,6 +80,11 @@ interface FormularioFuncionario {
   ativo: boolean;
 }
 
+interface FormularioPerfil {
+  nome: string;
+  identificador: string;
+  senha: string;
+}
 
 interface Movimentacao {
   usuarioId: string;
@@ -93,7 +104,8 @@ type Pagina =
   | "livros"
   | "estoque"
   | "funcionarios"
-  | "movimentacoes";
+  | "movimentacoes"
+  | "perfil";
 
 type TipoModal = "cadastro" | "edicao" | "estoque";
 
@@ -172,10 +184,44 @@ function App() {
 
   const [mostrarSenhaFuncionario, setMostrarSenhaFuncionario] = useState(false);
 
+  const [formularioPerfil, setFormularioPerfil] = useState<FormularioPerfil>({
+    nome: usuario?.nome || "",
+    identificador: usuario?.identificador || "",
+    senha: ""
+  });
+
+  const [carregandoPerfil, setCarregandoPerfil] = useState(false);
+  const [mostrarSenhaPerfil, setMostrarSenhaPerfil] = useState(false);
+
+  // Estados da foto de perfil.
+  const [fotoPerfil, setFotoPerfil] = useState(
+    usuario?.fotoPerfil || ""
+  );
+  const [fotoSelecionada, setFotoSelecionada] = useState<File | null>(null);
+  const [previaFoto, setPreviaFoto] = useState("");
+  const [enviandoFoto, setEnviandoFoto] = useState(false);
+
   const ehAdministrador = usuario?.cargo === "administrador";
 
-  // Encerra a sessão
-  const sair = () => {
+  // Administradores e gerentes podem gerenciar a equipe.
+  const podeGerenciarEquipe =
+    ehAdministrador || usuario?.cargo === "gerente";
+
+  // Cria uma prévia da imagem selecionada.
+  useEffect(() => {
+    if (!fotoSelecionada) {
+      setPreviaFoto("");
+      return;
+    }
+
+    const url = URL.createObjectURL(fotoSelecionada);
+    setPreviaFoto(url);
+
+    return () => URL.revokeObjectURL(url);
+  }, [fotoSelecionada]);
+
+  // Encerra a sessão.
+  const sair = useCallback(() => {
     sessionStorage.removeItem("token");
     sessionStorage.removeItem("usuario");
 
@@ -188,11 +234,17 @@ function App() {
     setIdentificador("");
     setErro("");
     setCarregando(false);
+    setCarregandoFuncionarios(false);
+    setCarregandoMovimentacoes(false);
+    setPagina("dashboard");
     setModalAberto(false);
     setModalFuncionarioAberto(false);
-  };
+    setFotoPerfil("");
+    setFotoSelecionada(null);
+    setPreviaFoto("");
+  }, []);
 
-  // Carrega os livros
+  // Carrega os livros.
   const carregarLivros = useCallback(async () => {
     if (!token) {
       setCarregando(false);
@@ -224,7 +276,7 @@ function App() {
     } finally {
       setCarregando(false);
     }
-  }, [token]);
+  }, [token, sair]);
 
   useEffect(() => {
     if (token && usuario) {
@@ -234,10 +286,11 @@ function App() {
     }
   }, [token, usuario, carregarLivros]);
 
-  // Carrega os funcionários
+  // Carrega os funcionários e respeita as permissões de cada cargo.
   const carregarFuncionarios = useCallback(async () => {
-    if (!token || !ehAdministrador) {
+    if (!token || !podeGerenciarEquipe) {
       setFuncionarios([]);
+      setCarregandoFuncionarios(false);
       return;
     }
 
@@ -278,20 +331,22 @@ function App() {
     } finally {
       setCarregandoFuncionarios(false);
     }
-  }, [token, ehAdministrador]);
+  }, [token, podeGerenciarEquipe, sair]);
 
   useEffect(() => {
-    if (token && ehAdministrador) {
+    if (token && podeGerenciarEquipe) {
       carregarFuncionarios();
     } else {
       setFuncionarios([]);
+      setCarregandoFuncionarios(false);
     }
-  }, [token, ehAdministrador, carregarFuncionarios]);
+  }, [token, podeGerenciarEquipe, carregarFuncionarios]);
 
-  // Carrega o histórico de movimentações do estoque
+  // Carrega o histórico de movimentações do estoque.
   const carregarMovimentacoes = useCallback(async () => {
-    if (!token) {
+    if (!token || !podeGerenciarEquipe) {
       setMovimentacoes([]);
+      setCarregandoMovimentacoes(false);
       return;
     }
 
@@ -310,8 +365,15 @@ function App() {
         return;
       }
 
+      if (resposta.status === 403) {
+        throw new Error(
+          "Você não tem permissão para visualizar as movimentações."
+        );
+      }
+
       if (!resposta.ok) {
         const dados = await resposta.json().catch(() => null);
+
         throw new Error(
           dados?.mensagem || "Não foi possível carregar as movimentações."
         );
@@ -321,6 +383,7 @@ function App() {
       setMovimentacoes(dados);
     } catch (error) {
       console.error("Erro ao carregar movimentações:", error);
+
       setErro(
         error instanceof Error
           ? error.message
@@ -329,15 +392,272 @@ function App() {
     } finally {
       setCarregandoMovimentacoes(false);
     }
-  }, [token]);
+  }, [token, podeGerenciarEquipe, sair]);
 
   useEffect(() => {
-    if (token && usuario && pagina === "movimentacoes") {
+    if (
+      token &&
+      usuario &&
+      pagina === "movimentacoes" &&
+      podeGerenciarEquipe
+    ) {
       carregarMovimentacoes();
     }
-  }, [token, usuario, pagina, carregarMovimentacoes]);
 
-  // Login
+    if (
+      usuario &&
+      !podeGerenciarEquipe &&
+      pagina === "movimentacoes"
+    ) {
+      setPagina("dashboard");
+      setMovimentacoes([]);
+    }
+  }, [
+    token,
+    usuario,
+    pagina,
+    podeGerenciarEquipe,
+    carregarMovimentacoes
+  ]);
+
+  // Carrega o perfil ao entrar na conta, inclusive para exibir a foto no cabeçalho.
+  useEffect(() => {
+    if (!token || !usuario) return;
+
+    const carregarPerfil = async () => {
+      setCarregandoPerfil(true);
+
+      try {
+        const resposta = await fetch(`${API}/usuarios/perfil`, {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        });
+
+        if (resposta.status === 401) {
+          sair();
+          setErro("Sua sessão expirou. Faça login novamente.");
+          return;
+        }
+
+        const dados = await resposta.json().catch(() => null);
+
+        if (!resposta.ok || !dados?.usuario) {
+          throw new Error(
+            dados?.mensagem || "Não foi possível carregar seu perfil."
+          );
+        }
+
+        const fotoAtual = dados.usuario.fotoPerfil || "";
+
+        setFotoPerfil(fotoAtual);
+
+        setFormularioPerfil({
+          nome: dados.usuario.nome || "",
+          identificador: dados.usuario.identificador || "",
+          senha: ""
+        });
+
+        setUsuario((anterior) => {
+          if (!anterior) return anterior;
+
+          const atualizado: UsuarioLogado = {
+            ...anterior,
+            id: dados.usuario.id || anterior.id,
+            nome: dados.usuario.nome,
+            identificador: dados.usuario.identificador,
+            cargo: dados.usuario.cargo,
+            fotoPerfil: fotoAtual
+          };
+
+          sessionStorage.setItem("usuario", JSON.stringify(atualizado));
+          return atualizado;
+        });
+      } catch (error) {
+        console.error("Erro ao carregar perfil:", error);
+        setErro(
+          error instanceof Error
+            ? error.message
+            : "Não foi possível carregar seu perfil."
+        );
+      } finally {
+        setCarregandoPerfil(false);
+      }
+    };
+
+    carregarPerfil();
+  }, [token, usuario?.id, sair]);
+
+  // Envia a foto selecionada para o Cloudinary.
+  const enviarFotoPerfil = async () => {
+    if (!fotoSelecionada || !token || !usuario) return;
+
+    if (fotoSelecionada.size > 5 * 1024 * 1024) {
+      setErro("A imagem deve ter no máximo 5 MB.");
+      return;
+    }
+
+    const tiposPermitidos = [
+      "image/jpeg",
+      "image/png",
+      "image/webp"
+    ];
+
+    if (!tiposPermitidos.includes(fotoSelecionada.type)) {
+      setErro("Formato inválido. Escolha uma imagem JPG, PNG ou WEBP.");
+      return;
+    }
+
+    setEnviandoFoto(true);
+    setErro("");
+
+    try {
+      const formularioImagem = new FormData();
+      formularioImagem.append("foto", fotoSelecionada);
+
+      const resposta = await fetch(`${API}/usuarios/perfil/foto`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`
+        },
+        body: formularioImagem
+      });
+
+      if (resposta.status === 401) {
+        sair();
+        throw new Error("Sua sessão expirou. Faça login novamente.");
+      }
+
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok || !dados?.usuario) {
+        throw new Error(
+          dados?.mensagem || "Não foi possível enviar sua foto."
+        );
+      }
+
+      const novaFoto = dados.usuario.fotoPerfil || "";
+
+      setFotoPerfil(novaFoto);
+      setFotoSelecionada(null);
+      setPreviaFoto("");
+
+      setUsuario((anterior) => {
+        if (!anterior) return anterior;
+
+        const atualizado: UsuarioLogado = {
+          ...anterior,
+          fotoPerfil: novaFoto
+        };
+
+        sessionStorage.setItem("usuario", JSON.stringify(atualizado));
+        return atualizado;
+      });
+
+      setErro("");
+    } catch (error) {
+      console.error("Erro ao enviar foto:", error);
+
+      setErro(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível enviar sua foto de perfil."
+      );
+    } finally {
+      setEnviandoFoto(false);
+    }
+  };
+
+  // Salva somente os dados da própria conta.
+  const salvarPerfil = async (evento: FormEvent<HTMLFormElement>) => {
+    evento.preventDefault();
+
+    if (!usuario) return;
+
+    const nome = formularioPerfil.nome.trim();
+    const identificadorPerfil = formularioPerfil.identificador.trim();
+
+    if (!nome || !identificadorPerfil) {
+      setErro("Preencha seu nome e identificador.");
+      return;
+    }
+
+    if (formularioPerfil.senha && formularioPerfil.senha.length < 8) {
+      setErro("A nova senha deve ter pelo menos 8 caracteres.");
+      return;
+    }
+
+    setSalvando(true);
+    setErro("");
+
+    try {
+      const dadosEnvio: {
+        nome: string;
+        identificador: string;
+        senha?: string;
+      } = {
+        nome,
+        identificador: identificadorPerfil
+      };
+
+      if (formularioPerfil.senha) {
+        dadosEnvio.senha = formularioPerfil.senha;
+      }
+
+      const resposta = await fetch(`${API}/usuarios/perfil`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify(dadosEnvio)
+      });
+
+      if (resposta.status === 401) {
+        sair();
+        throw new Error("Sua sessão expirou. Faça login novamente.");
+      }
+
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok || !dados?.usuario) {
+        throw new Error(
+          dados?.mensagem || "Não foi possível atualizar seu perfil."
+        );
+      }
+
+      const usuarioAtualizado: UsuarioLogado = {
+        ...usuario,
+        nome: dados.usuario.nome,
+        identificador: dados.usuario.identificador,
+        cargo: dados.usuario.cargo,
+        fotoPerfil: dados.usuario.fotoPerfil || fotoPerfil
+      };
+
+      setUsuario(usuarioAtualizado);
+      sessionStorage.setItem("usuario", JSON.stringify(usuarioAtualizado));
+
+      setFormularioPerfil({
+        nome: dados.usuario.nome,
+        identificador: dados.usuario.identificador,
+        senha: ""
+      });
+
+      setMostrarSenhaPerfil(false);
+      setErro("");
+    } catch (error) {
+      console.error("Erro ao atualizar perfil:", error);
+      setErro(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível atualizar seu perfil."
+      );
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  // Login.
   const realizarLogin = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
 
@@ -372,6 +692,8 @@ function App() {
 
       setToken(dados.token);
       setUsuario(dados.usuario);
+      setFotoPerfil(dados.usuario.fotoPerfil || "");
+      setFotoSelecionada(null);
       setSenha("");
       setMostrarSenha(false);
       setPagina("dashboard");
@@ -390,7 +712,7 @@ function App() {
     }
   };
 
-  // Indicadores
+  // Indicadores.
   const totalLivros = livros.length;
 
   const totalUnidades = livros.reduce(
@@ -413,7 +735,7 @@ function App() {
       currency: "BRL"
     }).format(valor);
 
-  // Filtra livros
+  // Filtra livros.
   const livrosFiltrados = livros.filter((livro) => {
     const termo = busca.toLowerCase();
 
@@ -428,7 +750,7 @@ function App() {
     return correspondeBusca && correspondeEstoque;
   });
 
-  // Filtra funcionários
+  // Filtra funcionários.
   const funcionariosFiltrados = funcionarios.filter((funcionario) => {
     const termo = busca.toLowerCase();
 
@@ -438,7 +760,7 @@ function App() {
     );
   });
 
-  // Filtra movimentações
+  // Filtra movimentações.
   const movimentacoesFiltradas = movimentacoes.filter((movimentacao) => {
     const termo = busca.toLowerCase();
 
@@ -450,7 +772,7 @@ function App() {
     );
   });
 
-  // Cadastro de livro
+  // Cadastro de livro.
   const abrirCadastro = () => {
     setTipoModal("cadastro");
     setLivroEditando(null);
@@ -459,7 +781,7 @@ function App() {
     setModalAberto(true);
   };
 
-  // Editar livro
+  // Editar livro.
   const abrirEdicao = (livro: Livro) => {
     if (!ehAdministrador) return;
 
@@ -482,7 +804,7 @@ function App() {
     setModalAberto(true);
   };
 
-  // Atualizar estoque
+  // Atualizar estoque.
   const abrirAtualizacaoEstoque = (livro: Livro) => {
     setTipoModal("estoque");
     setLivroEditando(livro._id);
@@ -501,7 +823,7 @@ function App() {
     }));
   };
 
-  // Salvar livro
+  // Salvar livro.
   const salvarLivro = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
 
@@ -595,7 +917,7 @@ function App() {
     }
   };
 
-  // Excluir livro
+  // Excluir livro.
   const excluirLivro = async (livro: Livro) => {
     if (!ehAdministrador) return;
 
@@ -640,9 +962,9 @@ function App() {
     }
   };
 
-    // Abrir cadastro de funcionário
+  // Abrir cadastro de funcionário.
   const abrirCadastroFuncionario = () => {
-    if (!ehAdministrador) return;
+    if (!podeGerenciarEquipe) return;
 
     setFuncionarioEditando(null);
     setFormularioFuncionario(formularioFuncionarioInicial);
@@ -651,9 +973,15 @@ function App() {
     setModalFuncionarioAberto(true);
   };
 
-  // Abrir edição de funcionário
+  // Abrir edição de funcionário.
   const abrirEdicaoFuncionario = (funcionario: Funcionario) => {
-    if (!ehAdministrador) return;
+    if (!podeGerenciarEquipe) return;
+
+    // Gerentes não podem editar outros gerentes.
+    if (!ehAdministrador && funcionario.cargo === "gerente") {
+      setErro("Gerentes só podem editar colaboradores.");
+      return;
+    }
 
     setFuncionarioEditando(funcionario.id);
 
@@ -663,137 +991,136 @@ function App() {
       senha: "",
       cargo: funcionario.cargo === "gerente" ? "gerente" : "colaborador",
       ativo: funcionario.ativo
-  });
+    });
+
     setMostrarSenhaFuncionario(false);
     setErro("");
     setModalFuncionarioAberto(true);
   };
 
-  // Salvar cadastro ou edição de funcionário
-  
-const salvarFuncionario = async (
-  evento: FormEvent<HTMLFormElement>
-) => {
-  evento.preventDefault();
+  // Salvar cadastro ou edição de funcionário.
+  const salvarFuncionario = async (
+    evento: FormEvent<HTMLFormElement>
+  ) => {
+    evento.preventDefault();
 
-  const podeGerenciarEquipe =
-    ehAdministrador || usuario?.cargo === "gerente";
+    if (!podeGerenciarEquipe) return;
 
-  if (!podeGerenciarEquipe) return;
+    setSalvando(true);
+    setErro("");
 
-  setSalvando(true);
-  setErro("");
+    try {
+      const nome = formularioFuncionario.nome.trim();
+      const identificadorFuncionario =
+        formularioFuncionario.identificador.trim();
 
-  try {
-    const nome = formularioFuncionario.nome.trim();
-    const identificadorFuncionario =
-      formularioFuncionario.identificador.trim();
+      const senhaFuncionario = formularioFuncionario.senha;
 
-    const senhaFuncionario = formularioFuncionario.senha;
+      if (!nome || !identificadorFuncionario) {
+        throw new Error("Preencha o nome e o identificador.");
+      }
 
-    if (!nome || !identificadorFuncionario) {
-      throw new Error("Preencha o nome e o identificador.");
-    }
+      if (!senhaFuncionario.trim() && !funcionarioEditando) {
+        throw new Error("Informe uma senha para o funcionário.");
+      }
 
-    if (!senhaFuncionario.trim() && !funcionarioEditando) {
-      throw new Error("Informe uma senha para o funcionário.");
-    }
+      if (senhaFuncionario.trim() && senhaFuncionario.length < 8) {
+        throw new Error(
+          funcionarioEditando
+            ? "A nova senha deve ter pelo menos 8 caracteres."
+            : "A senha deve ter pelo menos 8 caracteres."
+        );
+      }
 
-    if (senhaFuncionario.trim() && senhaFuncionario.length < 8) {
-      throw new Error(
-        funcionarioEditando
-          ? "A nova senha deve ter pelo menos 8 caracteres."
-          : "A senha deve ter pelo menos 8 caracteres."
-      );
-    }
+      // Gerentes só podem cadastrar ou editar colaboradores.
+      if (
+        !ehAdministrador &&
+        formularioFuncionario.cargo !== "colaborador"
+      ) {
+        throw new Error("Gerentes só podem gerenciar colaboradores.");
+      }
 
-    // Gerentes só podem cadastrar colaboradores.
-    if (!ehAdministrador && formularioFuncionario.cargo !== "colaborador") {
-      throw new Error("Gerentes só podem cadastrar colaboradores.");
-    }
+      const dadosFuncionario: {
+        nome: string;
+        identificador: string;
+        senha?: string;
+        cargo: "gerente" | "colaborador";
+        ativo: boolean;
+      } = {
+        nome,
+        identificador: identificadorFuncionario,
+        cargo: formularioFuncionario.cargo,
+        ativo: formularioFuncionario.ativo
+      };
 
-    const dadosFuncionario: {
-      nome: string;
-      identificador: string;
-      senha?: string;
-      cargo: "gerente" | "colaborador";
-      ativo: boolean;
-    } = {
-      nome,
-      identificador: identificadorFuncionario,
-      cargo: formularioFuncionario.cargo,
-      ativo: formularioFuncionario.ativo
-    };
+      if (senhaFuncionario.trim()) {
+        dadosFuncionario.senha = senhaFuncionario;
+      }
 
-    if (senhaFuncionario.trim()) {
-      dadosFuncionario.senha = senhaFuncionario;
-    }
-
-    const resposta = funcionarioEditando
-      ? await fetch(
-          `${API}/usuarios/funcionarios/${funcionarioEditando}`,
-          {
-            method: "PUT",
+      const resposta = funcionarioEditando
+        ? await fetch(
+            `${API}/usuarios/funcionarios/${funcionarioEditando}`,
+            {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`
+              },
+              body: JSON.stringify(dadosFuncionario)
+            }
+          )
+        : await fetch(`${API}/usuarios`, {
+            method: "POST",
             headers: {
               "Content-Type": "application/json",
               Authorization: `Bearer ${token}`
             },
             body: JSON.stringify(dadosFuncionario)
-          }
-        )
-      : await fetch(`${API}/usuarios`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`
-          },
-          body: JSON.stringify(dadosFuncionario)
-        });
+          });
 
-    if (resposta.status === 401) {
-      sair();
-      throw new Error("Sua sessão expirou. Faça login novamente.");
-    }
+      if (resposta.status === 401) {
+        sair();
+        throw new Error("Sua sessão expirou. Faça login novamente.");
+      }
 
-    if (resposta.status === 403) {
-      const dados = await resposta.json().catch(() => null);
+      if (resposta.status === 403) {
+        const dados = await resposta.json().catch(() => null);
 
-      throw new Error(
-        dados?.mensagem ||
-        "Você não tem permissão para realizar essa ação."
+        throw new Error(
+          dados?.mensagem ||
+          "Você não tem permissão para realizar essa ação."
+        );
+      }
+
+      if (!resposta.ok) {
+        const dados = await resposta.json().catch(() => null);
+
+        throw new Error(
+          dados?.mensagem ||
+          (funcionarioEditando
+            ? "Não foi possível atualizar o usuário."
+            : "Não foi possível cadastrar o usuário.")
+        );
+      }
+
+      setModalFuncionarioAberto(false);
+      setFuncionarioEditando(null);
+      setFormularioFuncionario(formularioFuncionarioInicial);
+      setMostrarSenhaFuncionario(false);
+
+      await carregarFuncionarios();
+    } catch (error) {
+      console.error("Erro ao salvar funcionário:", error);
+
+      setErro(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível salvar o usuário."
       );
+    } finally {
+      setSalvando(false);
     }
-
-    if (!resposta.ok) {
-      const dados = await resposta.json().catch(() => null);
-
-      throw new Error(
-        dados?.mensagem ||
-        (funcionarioEditando
-          ? "Não foi possível atualizar o usuário."
-          : "Não foi possível cadastrar o usuário.")
-      );
-    }
-
-    setModalFuncionarioAberto(false);
-    setFuncionarioEditando(null);
-    setFormularioFuncionario(formularioFuncionarioInicial);
-    setMostrarSenhaFuncionario(false);
-    
-
-    await carregarFuncionarios();
-  } catch (error) {
-    console.error("Erro ao salvar funcionário:", error);
-
-    setErro(
-      error instanceof Error
-        ? error.message
-        : "Não foi possível salvar o usuário."
-    );
-  } finally {
-    setSalvando(false);
-  }
-};
+  };
 
   const fecharModal = () => {
     setModalAberto(false);
@@ -808,7 +1135,7 @@ const salvarFuncionario = async (
     setFuncionarioEditando(null);
     setFormularioFuncionario(formularioFuncionarioInicial);
     setMostrarSenhaFuncionario(false);
-        setErro("");
+    setErro("");
   };
 
   const tituloPagina = {
@@ -816,10 +1143,11 @@ const salvarFuncionario = async (
     livros: "Livros",
     estoque: "Estoque",
     funcionarios: "Funcionários",
-    movimentacoes: "Movimentações"
+    movimentacoes: "Movimentações",
+    perfil: "Meu Perfil"
   };
 
-  // Tela de login
+  // Tela de login.
   if (!token || !usuario) {
     return (
       <div className="tela-login">
@@ -941,7 +1269,22 @@ const salvarFuncionario = async (
             <span>Estoque</span>
           </a>
 
-          {ehAdministrador && (
+          <a
+            href="#perfil"
+            className={pagina === "perfil" ? "ativo" : ""}
+            onClick={(e) => {
+              e.preventDefault();
+              setPagina("perfil");
+              setBusca("");
+              setErro("");
+              setMostrarSenhaPerfil(false);
+            }}
+          >
+            <UserCircle size={19} />
+            <span>Meu Perfil</span>
+          </a>
+
+          {podeGerenciarEquipe && (
             <a
               href="#funcionarios"
               className={pagina === "funcionarios" ? "ativo" : ""}
@@ -958,19 +1301,21 @@ const salvarFuncionario = async (
             </a>
           )}
 
-          <a
-            href="#movimentacoes"
-            className={pagina === "movimentacoes" ? "ativo" : ""}
-            onClick={(e) => {
-              e.preventDefault();
-              setPagina("movimentacoes");
-              setBusca("");
-              setErro("");
-            }}
-          >
-            <History size={19} />
-            <span>Movimentações</span>
-          </a>
+          {podeGerenciarEquipe && (
+            <a
+              href="#movimentacoes"
+              className={pagina === "movimentacoes" ? "ativo" : ""}
+              onClick={(e) => {
+                e.preventDefault();
+                setPagina("movimentacoes");
+                setBusca("");
+                setErro("");
+              }}
+            >
+              <History size={19} />
+              <span>Movimentações</span>
+            </a>
+          )}
         </nav>
 
         <div className="sidebar-footer">
@@ -996,12 +1341,35 @@ const salvarFuncionario = async (
             <div className="perfil-info">
               <strong>{usuario.nome}</strong>
               <span>
-                {ehAdministrador ? "Administrador" : "Funcionário"}
+                {usuario.cargo === "administrador"
+                  ? "Administrador"
+                  : usuario.cargo === "gerente"
+                    ? "Gerente"
+                    : "Colaborador"}
               </span>
             </div>
 
-            <div className="avatar">
-              {usuario.nome.charAt(0).toUpperCase()}
+            <div
+              className="avatar"
+              style={{
+                overflow: "hidden",
+                padding: 0
+              }}
+            >
+              {fotoPerfil || usuario.fotoPerfil ? (
+                <img
+                  src={fotoPerfil || usuario.fotoPerfil}
+                  alt={`Foto de perfil de ${usuario.nome}`}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                    borderRadius: "50%"
+                  }}
+                />
+              ) : (
+                usuario.nome.charAt(0).toUpperCase()
+              )}
             </div>
 
             <button
@@ -1016,7 +1384,7 @@ const salvarFuncionario = async (
           </div>
         </header>
 
-        {/* Conteúdo principal da página */}
+        {/* Conteúdo principal da página. */}
         <section className="pagina">
           <div className="titulo-pagina">
             <div>
@@ -1027,7 +1395,9 @@ const salvarFuncionario = async (
                     ? "EQUIPE"
                     : pagina === "movimentacoes"
                       ? "HISTÓRICO DO ESTOQUE"
-                      : "GERENCIAMENTO"}
+                      : pagina === "perfil"
+                        ? "MINHA CONTA"
+                        : "GERENCIAMENTO"}
               </span>
 
               <h1>{tituloPagina[pagina]}</h1>
@@ -1041,11 +1411,13 @@ const salvarFuncionario = async (
                       ? "Consulte, cadastre e edite os funcionários da livraria."
                       : pagina === "movimentacoes"
                         ? "Consulte as entradas, saídas e ajustes realizados no estoque."
-                        : "Acompanhe os livros que precisam de reposição."}
+                        : pagina === "perfil"
+                          ? "Visualize e atualize suas informações pessoais e de acesso."
+                          : "Acompanhe os livros que precisam de reposição."}
               </p>
             </div>
 
-            {pagina === "funcionarios" && ehAdministrador ? (
+            {pagina === "funcionarios" && podeGerenciarEquipe ? (
               <button
                 type="button"
                 className="botao-principal"
@@ -1068,6 +1440,237 @@ const salvarFuncionario = async (
 
           {erro && <p className="mensagem-erro">{erro}</p>}
 
+          {pagina === "perfil" && (
+            <div className="secao-livros">
+              <div className="secao-header">
+                <div>
+                  <h2>Informações da minha conta</h2>
+                  <p>Atualize seus dados de acesso e mantenha seu perfil em dia.</p>
+                </div>
+              </div>
+
+              {carregandoPerfil ? (
+                <div className="estado-vazio">
+                  <p>Carregando seu perfil...</p>
+                </div>
+              ) : (
+                <>
+                  {/* Área de foto de perfil. */}
+                  <div
+                    className="perfil-foto-area"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "24px",
+                      flexWrap: "wrap",
+                      marginBottom: "28px",
+                      padding: "20px",
+                      borderRadius: "14px",
+                      background: "#F8F3EC"
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "112px",
+                        height: "112px",
+                        minWidth: "112px",
+                        borderRadius: "50%",
+                        overflow: "hidden",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "#E7D8C8",
+                        color: "#76533F"
+                      }}
+                    >
+                      {previaFoto || fotoPerfil ? (
+                        <img
+                          src={previaFoto || fotoPerfil}
+                          alt="Pré-visualização da foto de perfil"
+                          style={{
+                            width: "100%",
+                            height: "100%",
+                            objectFit: "cover"
+                          }}
+                        />
+                      ) : (
+                        <UserCircle size={64} />
+                      )}
+                    </div>
+
+                    <div style={{ flex: 1, minWidth: "220px" }}>
+                      <h3 style={{ margin: "0 0 8px" }}>Foto de perfil</h3>
+
+                      <p style={{ margin: "0 0 14px" }}>
+                        Escolha uma imagem JPG, PNG ou WEBP de até 5 MB.
+                      </p>
+
+                      <label
+                        className="botao-cancelar"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          cursor: "pointer",
+                          marginBottom: "12px"
+                        }}
+                      >
+                        <Camera size={17} />
+                        Escolher imagem
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          style={{ display: "none" }}
+                          onChange={(e) => {
+                            const arquivo = e.target.files?.[0] || null;
+
+                            if (!arquivo) return;
+
+                            if (arquivo.size > 5 * 1024 * 1024) {
+                              setErro("A imagem deve ter no máximo 5 MB.");
+                              e.target.value = "";
+                              return;
+                            }
+
+                            const formatos = [
+                              "image/jpeg",
+                              "image/png",
+                              "image/webp"
+                            ];
+
+                            if (!formatos.includes(arquivo.type)) {
+                              setErro(
+                                "Formato inválido. Escolha JPG, PNG ou WEBP."
+                              );
+                              e.target.value = "";
+                              return;
+                            }
+
+                            setErro("");
+                            setFotoSelecionada(arquivo);
+                          }}
+                        />
+                      </label>
+
+                      {fotoSelecionada && (
+                        <p style={{ margin: "0 0 12px", fontSize: "13px" }}>
+                          Imagem selecionada: {fotoSelecionada.name}
+                        </p>
+                      )}
+
+                      <div>
+                        <button
+                          type="button"
+                          className="botao-principal"
+                          onClick={enviarFotoPerfil}
+                          disabled={!fotoSelecionada || enviandoFoto}
+                        >
+                          <Camera size={17} />
+                          {enviandoFoto ? "Enviando foto..." : "Salvar foto"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <form onSubmit={salvarPerfil}>
+                    <div className="formulario-grid">
+                      <label className="campo-completo">
+                        Nome completo
+                        <input
+                          type="text"
+                          required
+                          value={formularioPerfil.nome}
+                          onChange={(e) =>
+                            setFormularioPerfil((anterior) => ({
+                              ...anterior,
+                              nome: e.target.value
+                            }))
+                          }
+                          placeholder="Seu nome completo"
+                        />
+                      </label>
+
+                      <label className="campo-completo">
+                        Identificador
+                        <input
+                          type="text"
+                          required
+                          value={formularioPerfil.identificador}
+                          onChange={(e) =>
+                            setFormularioPerfil((anterior) => ({
+                              ...anterior,
+                              identificador: e.target.value
+                            }))
+                          }
+                          placeholder="Seu usuário de acesso"
+                          autoComplete="username"
+                        />
+                      </label>
+
+                      <label className="campo-completo">
+                        Nova senha
+                        <div className="campo-senha">
+                          <input
+                            type={mostrarSenhaPerfil ? "text" : "password"}
+                            value={formularioPerfil.senha}
+                            onChange={(e) =>
+                              setFormularioPerfil((anterior) => ({
+                                ...anterior,
+                                senha: e.target.value
+                              }))
+                            }
+                            placeholder="Deixe vazio para manter a senha atual"
+                            autoComplete="new-password"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setMostrarSenhaPerfil(!mostrarSenhaPerfil)}
+                            aria-label={mostrarSenhaPerfil ? "Ocultar senha" : "Mostrar senha"}
+                            title={mostrarSenhaPerfil ? "Ocultar senha" : "Mostrar senha"}
+                          >
+                            {mostrarSenhaPerfil
+                              ? <EyeOff size={19} />
+                              : <Eye size={19} />}
+                          </button>
+                        </div>
+                        <small>Se quiser trocar a senha, informe uma nova com pelo menos 8 caracteres.</small>
+                      </label>
+
+                      <label className="campo-completo">
+                        Cargo
+                        <input
+                          type="text"
+                          value={
+                            usuario.cargo === "administrador"
+                              ? "Administrador"
+                              : usuario.cargo === "gerente"
+                                ? "Gerente"
+                                : "Colaborador"
+                          }
+                          readOnly
+                        />
+                        <small>O cargo é definido pela administração e não pode ser alterado nesta página.</small>
+                      </label>
+                    </div>
+
+                    {erro && <p className="mensagem-erro">{erro}</p>}
+
+                    <div className="modal-acoes">
+                      <button
+                        type="submit"
+                        className="botao-principal"
+                        disabled={salvando}
+                      >
+                        <Save size={17} />
+                        {salvando ? "Salvando..." : "Salvar alterações"}
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
+            </div>
+          )}
+
           {pagina === "dashboard" && (
             <div className="cards">
               <div className="card">
@@ -1085,8 +1688,7 @@ const salvarFuncionario = async (
                 <div className="card-icone verde">
                   <Package />
                 </div>
-
-                                <span className="card-label">Unidades em estoque</span>
+                <span className="card-label">Unidades em estoque</span>
                 <h2 className="card-valor">
                   {carregando ? "..." : totalUnidades}
                 </h2>
@@ -1117,8 +1719,8 @@ const salvarFuncionario = async (
             </div>
           )}
 
-          {/* Área exclusiva de funcionários */}
-          {pagina === "funcionarios" && ehAdministrador && (
+          {/* Área de gerenciamento da equipe. */}
+          {pagina === "funcionarios" && podeGerenciarEquipe && (
             <div className="secao-livros">
               <div className="secao-header">
                 <div>
@@ -1154,7 +1756,11 @@ const salvarFuncionario = async (
                         <span>{funcionario.identificador}</span>
                       </div>
 
-                      <span className="livro-genero">Funcionário</span>
+                      <span className="livro-genero">
+                        {funcionario.cargo === "gerente"
+                          ? "Gerente"
+                          : "Colaborador"}
+                      </span>
 
                       <span className="livro-estoque">
                         {funcionario.ativo ? "Ativo" : "Inativo"}
@@ -1205,8 +1811,8 @@ const salvarFuncionario = async (
             </div>
           )}
 
-          {/* Histórico de movimentações do estoque */}
-          {pagina === "movimentacoes" && (
+          {/* Histórico de movimentações do estoque. */}
+          {pagina === "movimentacoes" && podeGerenciarEquipe && (
             <div className="secao-livros">
               <div className="secao-header">
                 <div>
@@ -1289,8 +1895,10 @@ const salvarFuncionario = async (
             </div>
           )}
 
-          {/* Área de livros: aparece somente nas páginas de livros */}
-          {pagina !== "funcionarios" && pagina !== "movimentacoes" && (
+          {/* Área de livros. */}
+          {pagina !== "funcionarios" &&
+            pagina !== "movimentacoes" &&
+            pagina !== "perfil" && (
             <div className="secao-livros">
               <div className="secao-header">
                 <div>
@@ -1418,7 +2026,7 @@ const salvarFuncionario = async (
         </section>
       </main>
 
-      {/* Modal de livros */}
+      {/* Modal de livros. */}
       {modalAberto && (
         <div className="modal-fundo" onClick={fecharModal}>
           <div
@@ -1612,7 +2220,7 @@ const salvarFuncionario = async (
         </div>
       )}
 
-      {/* Modal de cadastro e edição de funcionário */}
+      {/* Modal de cadastro e edição de funcionário. */}
       {modalFuncionarioAberto && (
         <div
           className="modal-fundo"
@@ -1755,24 +2363,25 @@ const salvarFuncionario = async (
                   </label>
                 )}
 
-            {ehAdministrador && (
-            <label className="campo-completo">
-              Cargo do usuário
+                {ehAdministrador && (
+                  <label className="campo-completo">
+                    Cargo do usuário
 
-              <select
-                value={formularioFuncionario.cargo}
-                onChange={(e) =>
-                  setFormularioFuncionario((anterior) => ({
-                    ...anterior,
-                    cargo: e.target.value as "gerente" | "colaborador"
-                  }))
-                }
-              >
-                <option value="colaborador">Colaborador</option>
-                <option value="gerente">Gerente</option>
-              </select>
-            </label>
-          )}
+                    <select
+                      value={formularioFuncionario.cargo}
+                      onChange={(e) =>
+                        setFormularioFuncionario((anterior) => ({
+                          ...anterior,
+                          cargo: e.target.value as "gerente" | "colaborador"
+                        }))
+                      }
+                    >
+                      <option value="colaborador">Colaborador</option>
+                      <option value="gerente">Gerente</option>
+                    </select>
+                  </label>
+                )}
+              </div>
 
               {erro && <p className="mensagem-erro">{erro}</p>}
 

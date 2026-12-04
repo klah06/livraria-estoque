@@ -2,6 +2,8 @@
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import Usuario, { IUsuario } from "../models/usuario";
+import { Readable } from "stream";
+import cloudinary from "../config/cloudinary";
 
 // Cargos aceitos pelo sistema
 type Cargo = "administrador" | "gerente" | "colaborador";
@@ -418,6 +420,205 @@ export const editarFuncionario = async (req: Request, res: Response) => {
 
         return res.status(500).json({
             mensagem: "Erro ao atualizar usuário."
+        });
+    }
+};
+
+
+// Busca os dados do próprio perfil
+export const buscarMeuPerfil = async (req: Request, res: Response) => {
+    try {
+        const usuario = await Usuario.findById(req.usuario?.id)
+            .select("-senhaHash");
+
+        if (!usuario) {
+            return res.status(404).json({
+                mensagem: "Usuário não encontrado."
+            });
+        }
+
+        return res.status(200).json({
+            usuario: {
+                id: usuario._id.toString(),
+                nome: usuario.nome,
+                identificador: usuario.identificador,
+                cargo: usuario.cargo === "funcionario"
+                    ? "colaborador"
+                    : usuario.cargo,
+                ativo: usuario.ativo
+            }
+        });
+
+    } catch (erro) {
+        console.error("Erro ao buscar perfil:", erro);
+
+        return res.status(500).json({
+            mensagem: "Erro ao carregar perfil."
+        });
+    }
+};
+
+// Atualiza somente os dados do próprio perfil
+export const atualizarMeuPerfil = async (req: Request, res: Response) => {
+    try {
+        const { nome, identificador, senha } = req.body ?? {};
+
+        const usuario = await Usuario.findById(req.usuario?.id);
+
+        if (!usuario) {
+            return res.status(404).json({
+                mensagem: "Usuário não encontrado."
+            });
+        }
+
+        if (nome !== undefined) {
+            if (!String(nome).trim()) {
+                return res.status(400).json({
+                    mensagem: "O nome não pode ficar vazio."
+                });
+            }
+
+            usuario.nome = String(nome).trim();
+        }
+
+        if (identificador !== undefined) {
+            const identificadorNormalizado = normalizarIdentificador(
+                String(identificador)
+            );
+
+            if (!identificadorNormalizado) {
+                return res.status(400).json({
+                    mensagem: "O identificador não pode ficar vazio."
+                });
+            }
+
+            const identificadorExistente = await Usuario.findOne({
+                identificador: identificadorNormalizado,
+                _id: { $ne: usuario._id }
+            });
+
+            if (identificadorExistente) {
+                return res.status(409).json({
+                    mensagem: "Esse identificador já está cadastrado."
+                });
+            }
+
+            usuario.identificador = identificadorNormalizado;
+        }
+
+        if (senha !== undefined && String(senha) !== "") {
+            if (String(senha).length < 8) {
+                return res.status(400).json({
+                    mensagem: "A senha deve ter pelo menos 8 caracteres."
+                });
+            }
+
+            usuario.senhaHash = await bcrypt.hash(String(senha), 12);
+        }
+
+        await usuario.save();
+
+        return res.status(200).json({
+            mensagem: "Perfil atualizado com sucesso!",
+            usuario: {
+                id: usuario._id.toString(),
+                nome: usuario.nome,
+                identificador: usuario.identificador,
+                cargo: usuario.cargo === "funcionario"
+                    ? "colaborador"
+                    : usuario.cargo,
+                ativo: usuario.ativo
+            }
+        });
+
+    } catch (erro) {
+        console.error("Erro ao atualizar perfil:", erro);
+
+        return res.status(500).json({
+            mensagem: "Erro ao atualizar perfil."
+        });
+    }
+};
+// Envia a foto de perfil do usuário autenticado para o Cloudinary
+export const atualizarFotoPerfil = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({
+                mensagem: "Selecione uma imagem para enviar."
+            });
+        }
+
+        const usuario = await Usuario.findById(req.usuario?.id);
+
+        if (!usuario) {
+            return res.status(404).json({
+                mensagem: "Usuário não encontrado."
+            });
+        }
+
+        const resultado = await new Promise<{
+            secure_url: string;
+            public_id: string;
+        }>((resolve, reject) => {
+            const upload = cloudinary.uploader.upload_stream(
+                {
+                    folder: "cozy-book-store/perfis",
+                    resource_type: "image"
+                },
+                (erro, resultado) => {
+                    if (erro || !resultado) {
+                        reject(erro || new Error("Falha no envio da imagem."));
+                        return;
+                    }
+
+                    resolve({
+                        secure_url: resultado.secure_url,
+                        public_id: resultado.public_id
+                    });
+                }
+            );
+
+            Readable.from(req.file!.buffer).pipe(upload);
+        });
+
+        const fotoAntiga = usuario.fotoPerfilPublicId;
+
+        usuario.fotoPerfil = resultado.secure_url;
+        usuario.fotoPerfilPublicId = resultado.public_id;
+
+        await usuario.save();
+
+        // Remove a foto anterior depois de salvar a nova
+        if (fotoAntiga) {
+            try {
+                await cloudinary.uploader.destroy(fotoAntiga);
+            } catch (erro) {
+                console.error("Erro ao remover foto antiga:", erro);
+            }
+        }
+
+        return res.status(200).json({
+            mensagem: "Foto de perfil atualizada com sucesso!",
+            usuario: {
+                id: usuario._id.toString(),
+                nome: usuario.nome,
+                identificador: usuario.identificador,
+                cargo: usuario.cargo === "funcionario"
+                    ? "colaborador"
+                    : usuario.cargo,
+                ativo: usuario.ativo,
+                fotoPerfil: usuario.fotoPerfil
+            }
+        });
+
+    } catch (erro) {
+        console.error("Erro ao atualizar foto de perfil:", erro);
+
+        return res.status(500).json({
+            mensagem: "Erro ao enviar a foto de perfil."
         });
     }
 };

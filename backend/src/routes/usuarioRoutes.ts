@@ -6,7 +6,10 @@ import {
     cadastrarFuncionario,
     criarPrimeiroAdministrador,
     listarFuncionarios,
-    editarFuncionario
+    editarFuncionario,
+    buscarMeuPerfil,
+    atualizarMeuPerfil,
+    atualizarFotoPerfil
 } from "../controllers/usuarioController";
 
 import {
@@ -14,7 +17,20 @@ import {
     exigirGerenteOuAdministrador
 } from "../authMiddleware";
 
+import uploadFotoPerfil from "../config/uploadFotoPerfil";
+
 const router = Router();
+
+// Rotas do próprio perfil
+router.get("/perfil", autenticar, buscarMeuPerfil);
+router.put("/perfil", autenticar, atualizarMeuPerfil);
+
+router.put(
+    "/perfil/foto",
+    autenticar,
+    uploadFotoPerfil.single("foto"),
+    atualizarFotoPerfil
+);
 
 const protegerCriacaoInicial = (
     req: Request,

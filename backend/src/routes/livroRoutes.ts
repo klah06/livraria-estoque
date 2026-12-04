@@ -1,3 +1,4 @@
+
 import { Router } from "express";
 
 import {
@@ -8,24 +9,37 @@ import {
     excluirLivro
 } from "../controllers/livroController";
 
-import { atualizarEstoque, listarMovimentacoes } from "../controllers/estoqueController";
+import {
+    atualizarEstoque,
+    listarMovimentacoes
+} from "../controllers/estoqueController";
 
-import { autenticar, exigirAdministrador } from "../authMiddleware";
+import {
+    autenticar,
+    exigirAdministrador,
+    exigirGerenteOuAdministrador
+} from "../authMiddleware";
 
 const router = Router();
-router.get("/movimentacoes", listarMovimentacoes);
 
 // Todas as rotas exigem autenticação
 router.use(autenticar);
 
-// Consulta de livros: administrador e funcionário
+// Movimentações: somente administrador e gerente
+router.get(
+    "/movimentacoes",
+    exigirGerenteOuAdministrador,
+    listarMovimentacoes
+);
+
+// Consulta de livros: todos os usuários autenticados
 router.get("/", listarLivros);
 router.get("/:id", buscarLivro);
 
-// Cadastro de livros: administrador e funcionário
+// Cadastro de livros
 router.post("/", cadastrarLivro);
 
-// Atualização exclusiva do estoque
+// Atualização do estoque
 router.patch("/:id/estoque", atualizarEstoque);
 
 // Edição completa: somente administrador

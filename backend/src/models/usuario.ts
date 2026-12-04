@@ -1,18 +1,21 @@
 
 import mongoose, { Schema, Document } from "mongoose";
+import uploadFotoPerfil from "../config/uploadFotoPerfil";
 
 export type CargoUsuario =
     | "administrador"
     | "gerente"
     | "colaborador"
     | "funcionario";
-    
+
 export interface IUsuario extends Document {
     nome: string;
     identificador: string;
     senhaHash: string;
     cargo: CargoUsuario;
     ativo: boolean;
+    fotoPerfil: string;
+    fotoPerfilPublicId: string;
 }
 
 const UsuarioSchema = new Schema<IUsuario>(
@@ -46,6 +49,16 @@ const UsuarioSchema = new Schema<IUsuario>(
         ativo: {
             type: Boolean,
             default: true
+        },
+
+        fotoPerfil: {
+            type: String,
+            default: ""
+        },
+
+        fotoPerfilPublicId: {
+            type: String,
+            default: ""
         }
     },
     {
