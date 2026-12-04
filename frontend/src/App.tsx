@@ -103,7 +103,7 @@ type Pagina =
 
 type TipoModal = "cadastro" | "edicao" | "estoque";
 
-const API = "https://livraria-estoque.onrender.com";
+const API = "http://localhost:5173/";
 
 const formularioInicial: FormularioLivro = {
   title: "",
