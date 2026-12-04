@@ -58,12 +58,6 @@ interface UsuarioLogado {
   fotoPerfil?: string;
 }
 
-interface RespostaLogin {
-  mensagem: string;
-  token: string;
-  usuario: UsuarioLogado;
-}
-
 interface Funcionario {
   id: string;
   nome: string;
